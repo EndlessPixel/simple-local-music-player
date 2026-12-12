@@ -117,6 +117,60 @@
         </footer>
     </div>
 
+    <div class="bigscreen" id="bigscreen" aria-hidden="true">
+        <div class="bigscreen-top">
+            <div class="bigscreen-brand"><span class="live-dot"></span>NOW PLAYING</div>
+            <div class="bigscreen-top-actions">
+                <button type="button" class="icon-btn" id="bigFullscreen" title="进入全屏" aria-label="进入全屏">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+                </button>
+                <button type="button" class="icon-btn" id="bigscreenClose" title="退出大屏幕" aria-label="退出大屏幕">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+                </button>
+            </div>
+        </div>
+        <div class="bigscreen-body">
+            <section class="vinyl-side">
+                <div class="vinyl-stage">
+                    <div class="vinyl" id="vinyl">
+                        <div class="vinyl-groove"></div>
+                        <div class="vinyl-label" id="vinylLabel"></div>
+                        <div class="vinyl-hole"></div>
+                    </div>
+                    <div class="tonearm" id="tonearm"></div>
+                </div>
+                <div class="big-track-info">
+                    <h2 id="bigTitle">未选择歌曲</h2>
+                    <p id="bigArtist"></p>
+                </div>
+            </section>
+            <section class="lyrics-side">
+                <div class="lyrics-heading"><span>歌词</span><span class="lyrics-count" id="lyricsCount"></span></div>
+                <div class="big-lyrics" id="bigLyrics"><div class="lyrics-empty">暂无歌词</div></div>
+            </section>
+        </div>
+        <div class="spectrum-wrap">
+            <canvas id="spectrumCanvas" width="1200" height="120" aria-label="音频频谱"></canvas>
+        </div>
+        <div class="bigscreen-controls">
+            <button type="button" class="icon-btn" id="bigPrev" title="上一首">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM19 5v14l-11-7z"/></svg>
+            </button>
+            <button type="button" class="big-play" id="bigPlay" title="播放">
+                <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><path d="M7 5h4v14H7zM14 5h4v14h-4z"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="bigNext" title="下一首">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM5 5v14l11-7z"/></svg>
+            </button>
+            <div class="big-progress">
+                <span class="time" id="bigCurrent">0:00</span>
+                <input type="range" id="bigProgress" min="0" max="1000" value="0" title="播放进度" />
+                <span class="time" id="bigTotal">0:00</span>
+            </div>
+        </div>
+    </div>
+
     <div class="toast" id="toast"></div>
     <div class="modal-layer" id="modalLayer"></div>
     <audio id="audio"></audio>

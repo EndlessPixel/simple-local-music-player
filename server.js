@@ -316,13 +316,13 @@ const server = createServer(async (req, res) => {
             return sendJSON(res, 200, { lyrics });
         }
 
-        // ---- Ionicons 代理 ----
+        // ---- Ionicons 本地资源（不再依赖外网 CDN，断网也能显示图标）----
         if (pathname.startsWith('/ionicons/')) {
-            const target = `https://unpkg.com/ionicons@7.1.0/dist/ionicons${pathname.replace('/ionicons', '')}`;
-            return await proxyRequest(target, {}, res).catch(err => {
-                console.error('Ionicons proxy error:', err);
-                res.writeHead(500).end('Proxy Error');
-            });
+            const rel = pathname.slice('/ionicons/'.length);
+            const iconBase = join(__dirname, 'node_modules', 'ionicons', 'dist', 'ionicons');
+            const fp = validatePath(iconBase, rel);
+            if (!fp) return res.writeHead(403).end('Forbidden');
+            return await sendFile(res, fp, req.headers.range, req.method, req);
         }
 
         // ---- GitHub commits 代理 ----
