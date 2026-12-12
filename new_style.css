@@ -494,7 +494,8 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
 .lyrics-side { display: flex; flex-direction: column; min-height: 0; height: min(60vh, 540px); }
 .lyrics-heading { display: flex; justify-content: space-between; padding: 0 8px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--text-dim); text-transform: uppercase; }
 .big-lyrics {
-    flex: 1; overflow-y: auto; padding: 16px 8px 42vh;
+    position: relative;
+    flex: 1; overflow-y: auto; padding: 40vh 8px 42vh;
     scrollbar-width: none;
     -webkit-mask-image: linear-gradient(180deg, transparent, #000 12%, #000 82%, transparent);
     mask-image: linear-gradient(180deg, transparent, #000 12%, #000 82%, transparent);

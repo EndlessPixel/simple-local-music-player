@@ -610,10 +610,9 @@ function updateBigLyrics(currentTime) {
     lines.forEach((line, i) => line.classList.toggle('active', i === index));
     const active = lines[index];
     if (active) {
-        box.scrollTo({
-            top: active.offsetTop - box.clientHeight / 2 + active.offsetHeight / 2,
-            behavior: 'smooth'
-        });
+        const delta = active.getBoundingClientRect().top - box.getBoundingClientRect().top;
+        const targetTop = box.scrollTop + delta - (box.clientHeight - active.offsetHeight) / 2;
+        box.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     }
 }
 function updateBigscreenTrack(row) {
