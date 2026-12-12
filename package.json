@@ -23,7 +23,8 @@
   "homepage": "https://github.com/EndlessPixel/simple-local-music-player#readme",
   "dependencies": {
     "ionicons": "^7.1.0",
-    "music-metadata": "^13.3.0"
+    "music-metadata": "^13.3.0",
+    "pinyin-pro": "^3.29.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

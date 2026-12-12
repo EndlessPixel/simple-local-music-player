@@ -115,6 +115,7 @@ let page = 'home';
 let activePlaylist = null;
 let picks = [];
 let searchTerm = '';
+let searchMode = 'normal';   // 'normal' | 'regex'
 let recentKeys = [];
 let queue = [];
 let queueIndex = -1;
@@ -442,17 +443,52 @@ function renderHome(main) {
         playList(rowsForKeys(playlists[btn.dataset.playlistPlay]), 0);
     }));
 }
+function isRegexValid(pattern) {
+    try {
+        new RegExp(pattern);
+        return true;
+    } catch {
+        return false;
+    }
+}
+function setSearchMode(mode) {
+    searchMode = mode;
+    const isRegex = mode === 'regex';
+    for (const btn of document.querySelectorAll('.search-mode-btn')) {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+    }
+    const box = $('searchBox');
+    if (box) {
+        box.placeholder = isRegex ? '输入正则表达式，如 周杰伦|林俊杰' : '歌名 / 歌手 / 专辑 / 拼音，空格分隔多关键词';
+        box.classList.toggle('regex-invalid', isRegex && !!box.value.trim() && !isRegexValid(box.value));
+    }
+    renderSearchResults();
+}
 function renderSearch(main) {
     main.innerHTML = `
         <div class="search-page">
-            <div class="big-search">${ICON.search}<input type="text" id="searchBox" placeholder="搜索歌曲、歌手、专辑..." value="${escapeAttr(searchTerm)}" /></div>
-            <p class="search-hint">输入关键词实时搜索，共 ${rows.length} 首歌曲</p>
+            <div class="big-search">${ICON.search}<input type="text" id="searchBox" value="${escapeAttr(searchTerm)}" /></div>
+            <div class="search-mode-row">
+                <div class="search-mode-toggle" id="searchModeToggle">
+                    <button type="button" class="search-mode-btn ${searchMode === 'normal' ? 'active' : ''}" data-mode="normal">普通</button>
+                    <button type="button" class="search-mode-btn ${searchMode === 'regex' ? 'active' : ''}" data-mode="regex">正则</button>
+                </div>
+                <span class="search-hint">共 ${rows.length} 首歌曲 · 支持拼音（全拼 / 首字母）</span>
+            </div>
             <div id="searchResults"></div>
         </div>
     `;
     const box = $('searchBox');
-    const run = debounce(() => { searchTerm = box.value.trim(); renderSearchResults(); }, 150);
+    box.placeholder = searchMode === 'regex' ? '输入正则表达式，如 周杰伦|林俊杰' : '歌名 / 歌手 / 专辑 / 拼音，空格分隔多关键词';
+    const run = debounce(() => {
+        searchTerm = box.value.trim();
+        box.classList.toggle('regex-invalid', searchMode === 'regex' && !!searchTerm && !isRegexValid(searchTerm));
+        renderSearchResults();
+    }, 150);
     box.addEventListener('input', run);
+    for (const btn of document.querySelectorAll('.search-mode-btn')) {
+        btn.addEventListener('click', () => setSearchMode(btn.dataset.mode));
+    }
     box.focus();
     renderSearchResults();
 }
@@ -463,9 +499,23 @@ function renderSearchResults() {
         el.innerHTML = `<div class="empty-state">${ICON.search}<p>输入关键词开始搜索</p></div>`;
         return;
     }
-    const q = searchTerm.toLocaleLowerCase();
-    const found = rows.filter(row => [row.title, row.artist, row.album, row.filename]
-        .some(value => String(value || '').toLocaleLowerCase().includes(q)));
+    let found;
+    if (searchMode === 'regex') {
+        if (!isRegexValid(searchTerm)) {
+            el.innerHTML = `<div class="empty-state">${ICON.search}<p>正则表达式无效，请检查语法</p></div>`;
+            return;
+        }
+        const re = new RegExp(searchTerm, 'i');
+        found = rows.filter(row => re.test(String(row.title || row.filename || ''))
+            || re.test(String(row.artist || '')) || re.test(String(row.album || ''))
+            || re.test(String(row.filename || '')) || re.test(String(row._search || '')));
+    } else {
+        const terms = searchTerm.toLowerCase().split(/[\s,，;；、]+/).filter(Boolean);
+        found = rows.filter(row => {
+            const hay = String(row._search || [row.title, row.artist, row.album, row.filename].join(' ')).toLowerCase();
+            return terms.every(t => hay.includes(t));
+        });
+    }
     el.innerHTML = songTableHtml(found, '没有找到匹配的歌曲');
     bindSongTable(el, found);
 }

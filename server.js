@@ -5,6 +5,7 @@ import { promises as fs } from 'fs';
 import { join, resolve, extname, dirname, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { createSongStore } from './songstore.js';
+import { pinyin } from 'pinyin-pro';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -241,7 +242,26 @@ const server = createServer(async (req, res) => {
 
         // ---- /api/library（全库轻量元数据，供歌手/专辑浏览、重复检测、音质徽标）----
         if (pathname === '/api/library') {
-            return sendJSON(res, 200, library.getLibrary());
+            const rows = library.getLibrary();
+            // 为每行附上拼音检索串（全拼 + 首字母），供前端做拼音搜索；在服务端生成一次即可
+            const pyCache = new Map();
+            const toPy = (text) => {
+                const s = String(text || '');
+                if (!s) return '';
+                if (!pyCache.has(s)) {
+                    const full = pinyin(s, { toneType: 'none', type: 'array' }).join('').toLowerCase();
+                    const initials = pinyin(s, { pattern: 'first', toneType: 'none', type: 'array' }).join('').toLowerCase();
+                    pyCache.set(s, `${full} ${initials}`);
+                }
+                return pyCache.get(s);
+            };
+            for (const row of rows) {
+                row._search = [row.filename, row.title, row.artist, row.album, row.folder]
+                    .map(v => v == null ? '' : `${String(v).toLowerCase()} ${toPy(v)}`)
+                    .filter(Boolean)
+                    .join(' ');
+            }
+            return sendJSON(res, 200, rows);
         }
 
         // ---- /api/refresh（后台增量入库，扫描结果不阻塞本次响应）----

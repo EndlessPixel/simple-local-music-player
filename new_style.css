@@ -276,7 +276,13 @@ svg { width: 20px; height: 20px; flex: none; }
     font-size: 15px; color: var(--text);
     background: transparent; border: none; outline: none;
 }
-.search-hint { margin: 14px 2px 0; font-size: 12px; color: var(--text-dim); }
+.search-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.search-mode-toggle { display: inline-flex; padding: 3px; background: var(--surface-hover); border: 1px solid var(--border); border-radius: 20px; }
+.search-mode-btn { padding: 5px 16px; font-size: 12px; font-weight: 600; color: var(--text-muted); background: transparent; border: none; border-radius: 16px; transition: var(--transition); }
+.search-mode-btn:hover { color: var(--text); }
+.search-mode-btn.active { color: #fff; background: var(--primary); }
+.big-search:has(input.regex-invalid) { border-color: #e11d48; }
+.search-hint { margin: 0 2px; font-size: 12px; color: var(--text-dim); }
 
 /* ---- 歌曲列表 ---- */
 .song-table { margin-top: 18px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }

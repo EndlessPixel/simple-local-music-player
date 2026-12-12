@@ -1868,9 +1868,11 @@ function albumOf(row) {
     return row && row.album ? row.album.trim() : '';
 }
 function extraSearchHay(view, row, song) {
-    if (view === 'artist') return artistOf(row, song);
-    if (view === 'album') return `${albumOf(row) || ''} ${artistOf(row, song) || ''}`.trim();
-    return '';
+    const py = row && row._search ? row._search : '';
+    const base = view === 'artist' ? artistOf(row, song)
+        : view === 'album' ? `${albumOf(row) || ''} ${artistOf(row, song) || ''}`.trim()
+            : '';
+    return `${py} ${base}`.trim();
 }
 function isLosslessExt(ext) {
     return ['FLAC', 'WAV', 'APE', 'WV', 'ALAC', 'AIFF', 'AIF', 'DSF', 'DFF', 'TTA']
