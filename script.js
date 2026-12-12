@@ -2733,6 +2733,13 @@ async function init() {
         setupMediaSessionActions();
 
         document.getElementById('themeToggle').addEventListener('click', toggleTheme);
+        const uiSwitchBtn = document.getElementById('uiSwitchBtn');
+        if (uiSwitchBtn) {
+            uiSwitchBtn.addEventListener('click', () => {
+                localStorage.setItem('musicUiPreference', 'modern');
+                location.href = '/new_play.html';
+            });
+        }
 
         const savedCollapsed = localStorage.getItem(COLLAPSED_FOLDERS_KEY);
         if (savedCollapsed) {

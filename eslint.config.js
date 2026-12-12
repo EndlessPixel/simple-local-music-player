@@ -6,7 +6,7 @@ export default [
         ignores: ['old/**', 'old-2/**', 'eslint.config.js']
     },
     {
-        files: ['script.js'],
+        files: ['script.js', 'new_script.js'],
         languageOptions: {
             globals: {
                 ...globals.browser
@@ -50,7 +50,7 @@ export default [
     },
     {
         // 前端脚本沿用既有 LF 行尾（历史遗留），不强制 CRLF
-        files: ['script.js'],
+        files: ['script.js', 'new_script.js'],
         rules: {
             'linebreak-style': 'off'
         }

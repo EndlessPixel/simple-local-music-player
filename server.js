@@ -17,7 +17,7 @@ const CONFIG = {
     DB_FILE: join(__dirname, 'data', 'library.db'),
     COVER_DIR: join(__dirname, 'data', 'covers'),
     // 允许的静态文件
-    STATIC_ALLOWED: new Set(['favicon.svg', 'style.css', 'script.js', 'play.html']),
+    STATIC_ALLOWED: new Set(['favicon.svg', 'style.css', 'script.js', 'play.html', 'new_play.html', 'new_style.css', 'new_script.js']),
     // 音频扩展名
     AUDIO_EXTS: new Set(['.mp3', '.aac', '.flac', '.wav', '.ogg', '.m4a', '.wma']),
     // MIME 映射
