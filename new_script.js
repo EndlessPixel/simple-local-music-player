@@ -893,17 +893,26 @@ function bindEvents() {
     });
 
     const volume = $('volume');
-    volume.value = savedVolume;
-    audio.volume = savedVolume / 100;
-    volume.addEventListener('input', (e) => {
-        audio.volume = Number(e.target.value) / 100;
-        localStorage.setItem(VOLUME_KEY, e.target.value);
+    const bigVolume = $('bigVolume');
+    const applyVolume = (value) => {
+        const v = Math.max(0, Math.min(100, Number(value) || 0));
+        audio.volume = v / 100;
         audio.muted = false;
-    });
-    $('volumeBtn').addEventListener('click', () => {
+        volume.value = String(v);
+        bigVolume.value = String(v);
+        localStorage.setItem(VOLUME_KEY, String(v));
+    };
+    volume.value = String(savedVolume);
+    bigVolume.value = String(savedVolume);
+    audio.volume = savedVolume / 100;
+    volume.addEventListener('input', (e) => applyVolume(e.target.value));
+    bigVolume.addEventListener('input', (e) => applyVolume(e.target.value));
+    const toggleMute = () => {
         audio.muted = !audio.muted;
         showToast(audio.muted ? '已静音' : '已取消静音');
-    });
+    };
+    $('volumeBtn').addEventListener('click', toggleMute);
+    $('bigVolumeBtn').addEventListener('click', toggleMute);
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && bigscreenOpen && !document.fullscreenElement) { closeBigscreen(); return; }

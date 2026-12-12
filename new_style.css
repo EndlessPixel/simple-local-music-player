@@ -514,6 +514,9 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
 .big-play svg { width: 24px; height: 24px; }
 .big-progress { display: flex; align-items: center; gap: 12px; width: min(440px, 38vw); margin-left: 14px; }
 .big-progress .progress { flex: 1; }
+.big-volume { display: flex; align-items: center; gap: 8px; margin-left: 10px; }
+.big-volume .icon-btn { width: 34px; height: 34px; }
+.big-volume-slider { width: 110px; }
 
 /* ---- 响应式 ---- */
 @media (max-width: 900px) {
