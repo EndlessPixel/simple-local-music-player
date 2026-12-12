@@ -684,9 +684,18 @@ function drawSpectrum() {
     const barCount = 72;
     const slot = width / barCount;
     const barWidth = slot * 0.62;
+    // 只用能量集中的低频段，镜像映射成中间高、两侧低的山峰形，避免高频段变成整齐小点
+    const usableBins = Math.min(spectrumData.length, 32);
+    const half = barCount / 2;
     for (let i = 0; i < barCount; i++) {
-        const value = spectrumData[Math.floor(i * spectrumData.length / barCount)] || 0;
-        const barHeight = Math.max(2, (value / 255) * height * 0.92);
+        const mirror = i < half ? i / half : (barCount - i) / half;
+        const pos = (1 - mirror) * (usableBins - 1);
+        const bin = Math.floor(pos);
+        const frac = pos - bin;
+        const v1 = spectrumData[bin] || 0;
+        const v2 = spectrumData[Math.min(bin + 1, usableBins - 1)] || 0;
+        const value = v1 + (v2 - v1) * frac;
+        const barHeight = Math.max(3, (value / 255) * height * 0.92);
         const x = i * slot + (slot - barWidth) / 2;
         const gradient = ctx.createLinearGradient(0, height - barHeight, 0, height);
         gradient.addColorStop(0, '#f472b6');
