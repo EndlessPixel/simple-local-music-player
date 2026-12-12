@@ -1622,6 +1622,34 @@ body { transition: background-color 0.35s ease, color 0.35s ease; }
     color: var(--primary);
     border-bottom-color: var(--primary);
 }
+.view-tabs-divider {
+    flex: 0 0 1px;
+    align-self: stretch;
+    margin: 8px 4px 0;
+    background: var(--border);
+}
+.collapse-all-btn {
+    flex: 0 0 auto;
+    align-self: flex-start;
+    margin-top: 1px;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-muted);
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: var(--transition);
+}
+.collapse-all-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+}
+.collapse-all-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
 .folder-header .folder-label {
     min-width: 0;
     overflow: hidden;

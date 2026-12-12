@@ -22,11 +22,11 @@
   },
   "homepage": "https://github.com/EndlessPixel/simple-local-music-player#readme",
   "dependencies": {
-    "music-metadata": "^11.13.0"
+    "music-metadata": "^13.3.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.6.0",
-    "globals": "^17.7.0"
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
   }
 }

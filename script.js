@@ -102,6 +102,8 @@ const volumeSlider = document.getElementById('volumeSlider');
 const lyricsPlaceholder = document.getElementById('lyricsPlaceholder');
 const lyricsLines = document.getElementById('lyricsLines');
 const viewTabs = document.getElementById('viewTabs');
+const collapseAllBtn = document.getElementById('collapseAllBtn');
+const expandAllBtn = document.getElementById('expandAllBtn');
 
 let lyricsData = [];       // [{time: seconds, text: string}, ...]
 let lyricsActiveIndex = -1;
@@ -1839,6 +1841,7 @@ function renderSongList(songs, filter = '') {
     }
     songList.scrollTop = currentScroll;
     updateActiveItem(currentSong);
+    updateCollapseButtons();
     // 渲染完成后处理待定位目标（如重复文件跳转）
     if (state.pendingReveal) {
         const r = state.pendingReveal;
@@ -2520,6 +2523,7 @@ function handleSongListClick(e) {
         }
         group.classList.toggle('collapsed');
         if (songsContainer) songsContainer.classList.toggle('collapsed');
+        updateCollapseButtons();
         return;
     }
     const songItem = e.target.closest('.song-item');
@@ -2559,6 +2563,34 @@ if (viewTabs) {
         if (btn && btn.dataset.view) setBrowseView(btn.dataset.view, true);
     });
 }
+// ---------- 一键折叠 / 展开当前视图全部分组 ----------
+function updateCollapseButtons() {
+    const headers = songList.querySelectorAll('.folder-header[data-group]');
+    let collapsedCount = 0;
+    for (const header of headers) {
+        if (header.parentElement.classList.contains('collapsed')) collapsedCount++;
+    }
+    const total = headers.length;
+    if (collapseAllBtn) collapseAllBtn.disabled = total === 0 || collapsedCount === total;
+    if (expandAllBtn) expandAllBtn.disabled = total === 0 || collapsedCount === 0;
+}
+function setAllGroupsCollapsed(collapse) {
+    const set = state.collapsed[state.view];
+    if (!set) return;
+    for (const header of songList.querySelectorAll('.folder-header[data-group]')) {
+        const key = header.dataset.group;
+        const group = header.parentElement;
+        const songsContainer = group.querySelector('.folder-songs');
+        if (collapse) set.add(key);
+        else set.delete(key);
+        group.classList.toggle('collapsed', collapse);
+        if (songsContainer) songsContainer.classList.toggle('collapsed', collapse);
+    }
+    persistCollapsed();
+    updateCollapseButtons();
+}
+if (collapseAllBtn) collapseAllBtn.addEventListener('click', () => setAllGroupsCollapsed(true));
+if (expandAllBtn) expandAllBtn.addEventListener('click', () => setAllGroupsCollapsed(false));
 // 将 /api/library 行集写入 state.catalog 并重建重复索引
 function applyCatalog(rows) {
     const map = new Map();
