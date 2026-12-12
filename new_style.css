@@ -231,14 +231,13 @@ svg { width: 20px; height: 20px; flex: none; }
 .card-cover {
     position: relative;
     aspect-ratio: 1;
-    display: grid; place-items: center;
     overflow: hidden;
     border-radius: 10px;
     background: linear-gradient(140deg, color-mix(in srgb, var(--primary) 25%, #7c3aed), #db2777);
     color: rgba(255,255,255,0.85);
 }
-.card-cover img { width: 100%; height: 100%; object-fit: cover; }
-.card-cover svg { width: 34px; height: 34px; opacity: 0.75; }
+.card-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.card-cover svg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 34px; height: 34px; opacity: 0.75; }
 .card-cover::after {
     content: ''; position: absolute; inset: 0;
     background: linear-gradient(180deg, transparent 45%, rgba(0,0,0,0.32));
@@ -319,14 +318,15 @@ svg { width: 20px; height: 20px; flex: none; }
     border: 1px solid var(--border);
 }
 .playlist-hero .cover {
+    position: relative;
     width: 148px; height: 148px; flex: none;
-    display: grid; place-items: center; overflow: hidden;
+    overflow: hidden;
     border-radius: 12px; color: rgba(255,255,255,0.85);
     background: linear-gradient(140deg, var(--primary), #7c3aed, #db2777);
     box-shadow: 0 12px 30px rgba(0,0,0,0.2);
 }
-.playlist-hero .cover img { width: 100%; height: 100%; object-fit: cover; }
-.playlist-hero .cover svg { width: 46px; height: 46px; }
+.playlist-hero .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.playlist-hero .cover svg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 46px; height: 46px; }
 .playlist-hero h1 { font-size: 30px; letter-spacing: -0.5px; }
 .playlist-hero .meta { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
 .playlist-hero .actions { display: flex; gap: 10px; margin-top: 18px; }
@@ -353,13 +353,14 @@ svg { width: 20px; height: 20px; flex: none; }
 }
 .player-track { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .player-cover {
+    position: relative;
     width: 52px; height: 52px; flex: none;
-    display: grid; place-items: center; overflow: hidden;
+    overflow: hidden;
     border-radius: 9px; color: rgba(255,255,255,0.85);
     background: linear-gradient(140deg, var(--primary), #db2777);
 }
-.player-cover img { width: 100%; height: 100%; object-fit: cover; }
-.player-cover svg { width: 24px; height: 24px; }
+.player-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.player-cover svg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 24px; height: 24px; }
 .player-meta { min-width: 0; }
 .player-title { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-artist { margin-top: 3px; font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -480,9 +481,9 @@ input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; border-radius
 .vinyl.spinning { animation-play-state: running; }
 @keyframes vinyl-spin { to { transform: rotate(360deg); } }
 .vinyl-groove { position: absolute; inset: 6%; border-radius: 50%; border: 1px solid rgba(255,255,255,0.06); box-shadow: 0 0 0 20px rgba(255,255,255,0.014), 0 0 0 46px rgba(255,255,255,0.01); }
-.vinyl-label { position: relative; width: 38%; height: 38%; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: linear-gradient(140deg, var(--primary), #7c3aed, #db2777); color: rgba(255,255,255,0.9); }
-.vinyl-label img { width: 100%; height: 100%; object-fit: cover; }
-.vinyl-label svg { width: 32px; height: 32px; }
+.vinyl-label { position: relative; width: 38%; height: 38%; border-radius: 50%; overflow: hidden; background: linear-gradient(140deg, var(--primary), #7c3aed, #db2777); color: rgba(255,255,255,0.9); }
+.vinyl-label img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.vinyl-label svg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 32px; height: 32px; }
 .vinyl-hole { position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 3px rgba(0,0,0,0.35); }
 .tonearm { position: absolute; top: 1%; right: 0; width: 9px; height: 50%; background: linear-gradient(180deg, #cbcbd2, #797981); border-radius: 6px; transform-origin: top center; transform: rotate(27deg); transition: transform 0.5s ease; }
 .tonearm::after { content: ''; position: absolute; bottom: -10px; left: -8px; width: 25px; height: 17px; border-radius: 4px; background: #44444c; }
