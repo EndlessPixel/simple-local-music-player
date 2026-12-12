@@ -2744,9 +2744,11 @@ async function init() {
         loadSearchHistory();
         initSidebarResizer();
         ensureSongCountLayout(); // 先建立计数栏结构，避免首屏出现“加载中...”冗余提示
-        const [songsRes, libRes] = await Promise.all([fetch('/api/songs'), fetch('/api/library')]);
-        state.songs = await songsRes.json();
-        applyCatalog(await libRes.json());
+        const bootRes = await fetch('/api/bootstrap');
+        if (!bootRes.ok) throw new Error(`Bootstrap failed: ${bootRes.status}`);
+        const boot = await bootRes.json();
+        state.songs = boot.songs;
+        applyCatalog(boot.library);
         updateViewTabsUi();
         initPlaylists(); // 加载歌单数据、绑定事件、按当前歌单渲染列表
         applyShareLinkFromQuery();

@@ -992,9 +992,10 @@ async function init() {
     loadPlaylists();
     loadRecent();
     try {
-        const res = await fetch('/api/library');
+        const res = await fetch('/api/bootstrap');
         if (!res.ok) throw new Error(String(res.status));
-        rows = await res.json();
+        const boot = await res.json();
+        rows = boot.library;
         rowMap = new Map(rows.map(row => [keyOf(row), row]));
         picks = sampleRows(rows, 12);
         render();

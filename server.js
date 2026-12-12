@@ -87,6 +87,28 @@ function safeStaticPath(reqPath) {
     return null;
 }
 
+// 为曲库行附上拼音检索串（全拼 + 首字母），供前端搜索；Map 缓存避免重复转换
+function withSearchIndex(rows) {
+    const pyCache = new Map();
+    const toPy = (text) => {
+        const s = String(text || '');
+        if (!s) return '';
+        if (!pyCache.has(s)) {
+            const full = pinyin(s, { toneType: 'none', type: 'array' }).join('').toLowerCase();
+            const initials = pinyin(s, { pattern: 'first', toneType: 'none', type: 'array' }).join('').toLowerCase();
+            pyCache.set(s, `${full} ${initials}`);
+        }
+        return pyCache.get(s);
+    };
+    for (const row of rows) {
+        row._search = [row.filename, row.title, row.artist, row.album, row.folder]
+            .map(v => v == null ? '' : `${String(v).toLowerCase()} ${toPy(v)}`)
+            .filter(Boolean)
+            .join(' ');
+    }
+    return rows;
+}
+
 // ========== 响应头 ==========
 const CORS_HEADERS = {
     'Access-Control-Allow-Origin': '*',
@@ -235,6 +257,14 @@ const server = createServer(async (req, res) => {
     const query = Object.fromEntries(u.searchParams.entries());
 
     try {
+        // ---- /api/bootstrap（首屏聚合数据，配合 HTML preload 一次取回）----
+        if (pathname === '/api/bootstrap') {
+            return sendJSON(res, 200, {
+                songs: library.getSongsMap(),
+                library: withSearchIndex(library.getLibrary())
+            });
+        }
+
         // ---- /api/songs（读库，不再实时遍历磁盘/解析 ID3）----
         if (pathname === '/api/songs') {
             return sendJSON(res, 200, library.getSongsMap());
@@ -242,26 +272,7 @@ const server = createServer(async (req, res) => {
 
         // ---- /api/library（全库轻量元数据，供歌手/专辑浏览、重复检测、音质徽标）----
         if (pathname === '/api/library') {
-            const rows = library.getLibrary();
-            // 为每行附上拼音检索串（全拼 + 首字母），供前端做拼音搜索；在服务端生成一次即可
-            const pyCache = new Map();
-            const toPy = (text) => {
-                const s = String(text || '');
-                if (!s) return '';
-                if (!pyCache.has(s)) {
-                    const full = pinyin(s, { toneType: 'none', type: 'array' }).join('').toLowerCase();
-                    const initials = pinyin(s, { pattern: 'first', toneType: 'none', type: 'array' }).join('').toLowerCase();
-                    pyCache.set(s, `${full} ${initials}`);
-                }
-                return pyCache.get(s);
-            };
-            for (const row of rows) {
-                row._search = [row.filename, row.title, row.artist, row.album, row.folder]
-                    .map(v => v == null ? '' : `${String(v).toLowerCase()} ${toPy(v)}`)
-                    .filter(Boolean)
-                    .join(' ');
-            }
-            return sendJSON(res, 200, rows);
+            return sendJSON(res, 200, withSearchIndex(library.getLibrary()));
         }
 
         // ---- /api/refresh（后台增量入库，扫描结果不阻塞本次响应）----
