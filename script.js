@@ -2744,7 +2744,7 @@ async function init() {
         loadSearchHistory();
         initSidebarResizer();
         ensureSongCountLayout(); // 先建立计数栏结构，避免首屏出现“加载中...”冗余提示
-        const bootRes = await fetch('/api/bootstrap');
+        const bootRes = await fetch('/api/bootstrap', { mode: 'cors', credentials: 'same-origin' });
         if (!bootRes.ok) throw new Error(`Bootstrap failed: ${bootRes.status}`);
         const boot = await bootRes.json();
         state.songs = boot.songs;

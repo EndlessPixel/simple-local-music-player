@@ -992,7 +992,7 @@ async function init() {
     loadPlaylists();
     loadRecent();
     try {
-        const res = await fetch('/api/bootstrap');
+        const res = await fetch('/api/bootstrap', { mode: 'cors', credentials: 'same-origin' });
         if (!res.ok) throw new Error(String(res.status));
         const boot = await res.json();
         rows = boot.library;
