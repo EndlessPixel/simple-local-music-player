@@ -2020,26 +2020,6 @@ function createGhostItem(ghostKey, num) {
     return item;
 }
 
-// ---------- 自动播放尝试（页面加载时） ----------
-function attemptAutoPlayOnLoad() {
-    // 如果是分享链接，不自动播放
-    const shareParams = new URLSearchParams(window.location.search);
-    if (shareParams.has('song') || shareParams.has('song_id') || shareParams.has('song_sha')) return;
-    if (state.currentIndex === -1) return;
-    // 尝试播放第一首
-    safePlay().then(() => {
-        state.isPlaying = true;
-        updatePlayButton();
-        albumArt.classList.add('playing');
-    }).catch(err => {
-        state.isPlaying = false;
-        updatePlayButton();
-        albumArt.classList.remove('playing');
-        // 静默处理，不提示（用户点击播放按钮时会再次尝试）
-        console.warn('自动播放被阻止（正常现象）:', err.name);
-    });
-}
-
 // ---------- 速度控制 ----------
 speedBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2788,17 +2768,7 @@ async function init() {
             });
         }
 
-        // 尝试自动播放（仅在非分享链接时）
-        const qParams = new URLSearchParams(window.location.search);
-        const isShareLink = qParams.has('song') || qParams.has('song_id') || qParams.has('song_sha');
-        if (!isShareLink && state.flatSongs.length > 0) {
-            // 默认选中第一首，但不自动播放，只加载
-            playSong(0, false);
-            // 延迟一下再尝试自动播放（浏览器策略需要用户交互，这里只是尝试）
-            setTimeout(() => {
-                attemptAutoPlayOnLoad();
-            }, 300);
-        }
+        // 不预载/自动播放任何歌曲：进入页面后保持空闲，由用户主动选歌
     } catch (err) {
         songList.innerHTML = `
                     <div class="empty-state">
