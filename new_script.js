@@ -992,10 +992,18 @@ async function init() {
     loadPlaylists();
     loadRecent();
     try {
-        const res = await fetch('/api/bootstrap', { mode: 'cors', credentials: 'same-origin' });
-        if (!res.ok) throw new Error(String(res.status));
-        const boot = await res.json();
-        rows = boot.library;
+        // 优先用 bootstrap 聚合接口（命中 preload）；旧服务端可能尚无该接口，回退到 /api/library
+        let libraryRows;
+        const bootRes = await fetch('/api/bootstrap', { mode: 'cors', credentials: 'same-origin' });
+        if (bootRes.ok) {
+            const boot = await bootRes.json();
+            libraryRows = boot.library;
+        } else {
+            const libRes = await fetch('/api/library');
+            if (!libRes.ok) throw new Error(String(libRes.status));
+            libraryRows = await libRes.json();
+        }
+        rows = libraryRows;
         rowMap = new Map(rows.map(row => [keyOf(row), row]));
         picks = sampleRows(rows, 12);
         render();
