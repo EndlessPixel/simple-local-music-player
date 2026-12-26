@@ -263,6 +263,7 @@ function deletePlaylist(name) {
         if (activePlaylist === name) { activePlaylist = null; page = 'home'; }
         savePlaylists();
         render();
+        syncLikeButtons();
         showToast('歌单已删除');
     });
 }
@@ -290,7 +291,7 @@ function addToPlaylist(key) {
             savePlaylists();
             closeModal();
             renderNav();
-            renderMain();
+            if (page === 'home') renderMain();
             showToast(`已加入「${name}」`);
         }));
         card.querySelector('#modalNewPlaylist').addEventListener('click', () => {
@@ -301,10 +302,17 @@ function addToPlaylist(key) {
                 currentPlaylist = name;
                 savePlaylists();
                 renderNav();
-                renderMain();
+                if (page === 'home') renderMain();
                 showToast(`已创建「${name}」并加入歌曲`);
             });
         });
+    });
+}
+function syncLikeButtons() {
+    const liked = playlists[LIKED_PLAYLIST] || [];
+    $('likeBtn').classList.toggle('on', liked.includes(currentKey()));
+    document.querySelectorAll('[data-like]').forEach(btn => {
+        btn.classList.toggle('on', liked.includes(btn.dataset.like));
     });
 }
 function toggleLiked(key) {
@@ -319,8 +327,8 @@ function toggleLiked(key) {
         showToast('已加入「我喜欢的」');
     }
     savePlaylists();
-    renderNav();
-    renderMain();
+    if (page === 'playlist' && activePlaylist === LIKED_PLAYLIST) renderMain();
+    syncLikeButtons();
 }
 function removeFromPlaylist(name, key) {
     const list = playlists[name];
@@ -330,6 +338,7 @@ function removeFromPlaylist(name, key) {
     savePlaylists();
     renderNav();
     renderMain();
+    syncLikeButtons();
     showToast('已从歌单移除');
 }
 
@@ -480,12 +489,12 @@ function renderSearch(main) {
     `;
     const box = $('searchBox');
     box.placeholder = searchMode === 'regex' ? '输入正则表达式，如 周杰伦|林俊杰' : '歌名 / 歌手 / 专辑 / 拼音，空格分隔多关键词';
-    const run = debounce(() => {
+    const run = debounce(() => renderSearchResults(), 150);
+    box.addEventListener('input', () => {
         searchTerm = box.value.trim();
         box.classList.toggle('regex-invalid', searchMode === 'regex' && !!searchTerm && !isRegexValid(searchTerm));
-        renderSearchResults();
-    }, 150);
-    box.addEventListener('input', run);
+        run();
+    });
     for (const btn of document.querySelectorAll('.search-mode-btn')) {
         btn.addEventListener('click', () => setSearchMode(btn.dataset.mode));
     }
@@ -627,7 +636,17 @@ function renderBigLyrics() {
     box.appendChild(fragment);
     bigLyricIndex = -1;
 }
+let lyricsToken = 0;
+let bigLyricsKey = '';
 async function loadBigLyrics(row) {
+    const key = row ? keyOf(row) : '';
+    if (key && bigLyricsKey === key) {
+        renderBigLyrics();
+        updateBigLyrics(audio.currentTime);
+        return;
+    }
+    bigLyricsKey = key;
+    const token = ++lyricsToken;
     bigLyrics = [];
     bigLyricIndex = -1;
     renderBigLyrics();
@@ -637,12 +656,14 @@ async function loadBigLyrics(row) {
     params.set('song', row.filename);
     try {
         const res = await fetch(`/api/lyrics?${params.toString()}`);
-        if (!res.ok) return;
+        if (!res.ok || token !== lyricsToken) return;
         const data = await res.json();
+        if (token !== lyricsToken) return;
         if (typeof data.lyrics === 'string') bigLyrics = parseLrc(data.lyrics);
     } catch (err) {
         console.error('加载歌词失败', err);
     }
+    if (token !== lyricsToken) return;
     renderBigLyrics();
     updateBigLyrics(audio.currentTime);
 }
@@ -669,7 +690,9 @@ function updateBigscreenTrack(row) {
     if (!row) return;
     $('bigTitle').textContent = displayTitle(row);
     $('bigArtist').textContent = displayArtist(row);
+    $('bigCurrent').textContent = '0:00';
     $('bigTotal').textContent = formatTime(row.duration);
+    $('bigProgress').value = '0';
     $('vinylLabel').innerHTML = ICON.music + `<img class="cover-img" src="${coverUrl(row)}" alt="">`;
     loadBigLyrics(row);
 }
@@ -760,7 +783,7 @@ function startSpectrum() {
     if (!bigscreenOpen || audio.paused) return;
     initSpectrum();
     if (!spectrumAudioCtx || !spectrumAnalyser) return;
-    if (spectrumAudioCtx.state === 'suspended') spectrumAudioCtx.resume();
+    if (spectrumAudioCtx.state === 'suspended') spectrumAudioCtx.resume().catch(() => {});
     if (!document.hidden && !spectrumFrame) drawSpectrum();
 }
 function stopSpectrum() {
@@ -797,18 +820,21 @@ function updatePlayer(row) {
     $('playerArtist').textContent = displayArtist(row);
     $('currentTime').textContent = '0:00';
     $('totalTime').textContent = formatTime(row.duration);
-    const liked = (playlists[LIKED_PLAYLIST] || []).includes(keyOf(row));
-    $('likeBtn').classList.toggle('on', liked);
     const cover = $('playerCover');
     cover.innerHTML = ICON.music + `<img class="cover-img" src="${coverUrl(row)}" alt="">`;
 }
+let playToken = 0;
 function loadCurrent() {
     const row = queue[queueIndex];
     if (!row) return;
+    const token = ++playToken;
     audio.src = songUrl(row);
     audio.load();
-    audio.play().catch(() => showToast('播放失败，请点击播放重试'));
+    audio.play().catch(err => {
+        if (token === playToken && err && err.name !== 'AbortError') showToast('播放失败，请点击播放重试');
+    });
     updatePlayer(row);
+    syncLikeButtons();
     if (bigscreenOpen) updateBigscreenTrack(row);
     pushRecent(keyOf(row));
     document.querySelectorAll('.song-row').forEach(el => {
@@ -818,8 +844,8 @@ function loadCurrent() {
 function playList(list, startIndex = 0, randomStart = false) {
     if (!list || !list.length) { showToast('没有可播放的歌曲'); return; }
     queue = [...list];
+    // 点选歌曲始终播放选中的那首；随机模式只影响自动续播与「随机播放」按钮
     if (randomStart) queueIndex = Math.floor(Math.random() * queue.length);
-    else if (playMode === 'shuffle') queueIndex = Math.floor(Math.random() * queue.length);
     else queueIndex = Math.max(0, Math.min(startIndex, queue.length - 1));
     loadCurrent();
 }
@@ -928,6 +954,15 @@ function bindEvents() {
     audio.addEventListener('loadedmetadata', () => {
         $('totalTime').textContent = formatTime(audio.duration);
     });
+    audio.addEventListener('error', () => {
+        if (!audio.getAttribute('src')) return;
+        const messages = {
+            1: '加载被中止', 2: '网络错误，请检查连接',
+            3: '音频解码失败，文件可能损坏', 4: '音频格式不被支持'
+        };
+        showToast(messages[audio.error?.code] || '音频加载失败');
+        updatePlayIcon();
+    });
     audio.addEventListener('timeupdate', () => {
         const duration = audio.duration || 0;
         $('progress').value = duration ? Math.round(audio.currentTime / duration * 1000) : 0;
@@ -965,13 +1000,25 @@ function bindEvents() {
     $('bigVolumeBtn').addEventListener('click', toggleMute);
 
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && bigscreenOpen && !document.fullscreenElement) { closeBigscreen(); return; }
+        if (e.key === 'Escape') {
+            if ($('modalLayer').classList.contains('open')) { closeModal(); return; }
+            if (bigscreenOpen && !document.fullscreenElement) { closeBigscreen(); return; }
+        }
+        if ($('modalLayer').classList.contains('open')) return;
         if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
         if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     });
     document.addEventListener('fullscreenchange', () => {
         updateFullscreenButton();
         if (bigscreenOpen) setTimeout(resizeSpectrum, 100);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            stopSpectrum();
+        } else if (bigscreenOpen && !audio.paused) {
+            resizeSpectrum();
+            startSpectrum();
+        }
     });
     window.addEventListener('resize', () => {
         if (bigscreenOpen) resizeSpectrum();
