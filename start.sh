@@ -26,7 +26,7 @@ if [ ! -d "music" ]; then
 fi
 
 echo "[信息] 正在启动服务 (端口: 18250)..."
-echo "[信息] 访问地址: http://localhost:18250/play.html"
+echo "[信息] 访问地址: http://localhost:18250/"
 echo "[信息] 按 Ctrl+C 停止服务"
 echo ""
 

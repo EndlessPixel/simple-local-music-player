@@ -18,7 +18,7 @@ const CONFIG = {
     DB_FILE: join(__dirname, 'data', 'library.db'),
     COVER_DIR: join(__dirname, 'data', 'covers'),
     // 允许的静态文件
-    STATIC_ALLOWED: new Set(['favicon.svg', 'style.css', 'script.js', 'play.html', 'new_play.html', 'new_style.css', 'new_script.js']),
+    STATIC_ALLOWED: new Set(['favicon.svg', 'new_play.html', 'new_style.css', 'new_script.js']),
     // 音频扩展名
     AUDIO_EXTS: new Set(['.mp3', '.aac', '.flac', '.wav', '.ogg', '.m4a', '.wma']),
     // MIME 映射
@@ -82,7 +82,7 @@ function safeMusicPath(folder, song) {
 }
 
 function safeStaticPath(reqPath) {
-    if (reqPath === '') return join(__dirname, 'play.html'); // '/'
+    if (reqPath === '') return join(__dirname, 'new_play.html'); // '/' SPA 入口
     if (CONFIG.STATIC_ALLOWED.has(reqPath)) return join(__dirname, reqPath);
     return null;
 }
@@ -270,7 +270,7 @@ const server = createServer(async (req, res) => {
             return sendJSON(res, 200, library.getSongsMap());
         }
 
-        // ---- /api/library（全库轻量元数据，供歌手/专辑浏览、重复检测、音质徽标）----
+        // ---- /api/library（全库轻量元数据，含拼音检索串）----
         if (pathname === '/api/library') {
             return sendJSON(res, 200, withSearchIndex(library.getLibrary()));
         }

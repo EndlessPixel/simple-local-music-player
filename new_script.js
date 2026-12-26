@@ -1,6 +1,5 @@
-// ===== 新版界面：与经典界面共用同一套数据（/api + localStorage） =====
+// ===== 单页音乐播放器（SPA：hash 路由 + /api + localStorage） =====
 const THEME_KEY = 'theme-preference';
-const UI_KEY = 'musicUiPreference';
 const PLAYLISTS_KEY = 'musicPlaylists';
 const CURRENT_PLAYLIST_KEY = 'musicCurrentPlaylist';
 const VOLUME_KEY = 'musicVolume';
@@ -8,6 +7,8 @@ const RECENT_KEY = 'musicRecentKeys';
 const SPEED_KEY = 'musicSpeed';
 const SEARCH_HISTORY_KEY = 'musicSearchHistory';
 const LYRIC_SIZE_KEY = 'musicLyricSize';
+const AUTO_REFRESH_KEY = 'musicAutoRefreshEnabled';
+const AUTO_REFRESH_INTERVAL = 60;
 const BUILTIN_PLAYLIST = '全部歌曲';
 const LIKED_PLAYLIST = '我喜欢的';
 
@@ -139,7 +140,7 @@ async function fetchSongSha(row) {
 }
 function buildShareUrl(row, type, sha) {
     const params = new URLSearchParams();
-    const base = `${location.origin}/new_play.html`;
+    const base = `${location.origin}/`;
     if (type === 'sha' && sha) params.set('song_sha', sha);
     else {
         params.set('song', row.filename);
@@ -282,7 +283,7 @@ async function handleShareParams() {
     }
     if (target) {
         playList(rows, rows.indexOf(target));
-        history.replaceState(null, '', location.pathname);
+        history.replaceState(null, '', location.pathname + location.hash);
     }
 }
 function showHelp() {
@@ -331,6 +332,10 @@ let sortAsc = true;
 let selectionMode = false;
 const selectedKeys = new Set();
 let seeking = false;
+let autoRefreshEnabled = true;
+let autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
+let autoRefreshTimer = null;
+let autoRefreshBusy = false;
 
 function loadPlaylists() {
     try {
@@ -455,7 +460,8 @@ function renamePlaylist(name) {
         if (currentPlaylist === name) currentPlaylist = next;
         if (activePlaylist === name) activePlaylist = next;
         savePlaylists();
-        render();
+        if (currentRouteKey === `/playlist/${name}`) navigate(`/playlist/${encodeURIComponent(next)}`, true);
+        else render();
         showToast('已重命名');
     });
 }
@@ -465,7 +471,8 @@ function deletePlaylist(name) {
         if (currentPlaylist === name) currentPlaylist = BUILTIN_PLAYLIST;
         if (activePlaylist === name) { activePlaylist = null; page = 'home'; }
         savePlaylists();
-        render();
+        if (currentRouteKey === `/playlist/${name}`) navigate('/home', true);
+        else render();
         syncLikeButtons();
         showToast('歌单已删除');
     });
@@ -940,21 +947,61 @@ function renderPlaylist(main, name) {
     $('deletePl').addEventListener('click', () => deletePlaylist(name));
     bindSongTable($('playlistSongs'), list, name);
 }
-function switchPage(next) {
-    page = next;
-    activePlaylist = null;
+// ---- SPA 路由（hash：#/home、#/search、#/playlist/<name>）----
+const viewScroll = new Map();
+let currentRouteKey = '';
+function routeKeyFromHash() {
+    const raw = location.hash.replace(/^#/, '') || '/home';
+    if (raw === '/search') return '/search';
+    if (raw.startsWith('/playlist/')) {
+        try {
+            const name = decodeURIComponent(raw.slice('/playlist/'.length));
+            if (name && playlists[name]) return `/playlist/${name}`;
+        } catch { /* 非法编码回退首页 */ }
+    }
+    return '/home';
+}
+function navigate(path, replace = false) {
+    const target = `#${path}`;
+    if (location.hash === target) { applyRoute(); return; }
+    if (replace) {
+        history.replaceState(null, '', target);
+        applyRoute();
+    } else {
+        location.hash = target; // 触发 hashchange → applyRoute
+    }
+}
+function applyRoute() {
+    const key = routeKeyFromHash();
+    if (currentRouteKey && currentRouteKey !== key) {
+        viewScroll.set(currentRouteKey, $('mainContent').scrollTop);
+    }
+    const canonical = `#${key}`;
+    if (location.hash !== canonical) history.replaceState(null, '', canonical);
+    currentRouteKey = key;
+    if (key === '/search') {
+        page = 'search';
+        activePlaylist = null;
+    } else if (key.startsWith('/playlist/')) {
+        const name = key.slice('/playlist/'.length);
+        page = 'playlist';
+        activePlaylist = name;
+        currentPlaylist = name;
+        savePlaylists();
+    } else {
+        page = 'home';
+        activePlaylist = null;
+    }
     render();
-    $('mainContent').scrollTop = 0;
+    $('mainContent').scrollTop = viewScroll.get(key) || 0;
+    closeSidebar();
+}
+function switchPage(next) {
+    navigate(`/${next}`);
 }
 function openPlaylist(name) {
     if (!playlists[name]) return;
-    page = 'playlist';
-    activePlaylist = name;
-    currentPlaylist = name;
-    savePlaylists();
-    render();
-    $('mainContent').scrollTop = 0;
-    closeSidebar();
+    navigate(`/playlist/${encodeURIComponent(name)}`);
 }
 
 // ---- 大屏幕（左唱片 / 右歌词） ----
@@ -1292,7 +1339,89 @@ async function refreshLibrary() {
         showToast('刷新曲库失败，请重试');
     } finally {
         btn.classList.remove('loading');
+        autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
+        updateAutoRefreshUi();
     }
+}
+function librarySignature(list) {
+    return JSON.stringify(list.map(r => [r.folder, r.filename, r.title, r.artist, r.album, r.duration]));
+}
+function applyLibraryRows(nextRows) {
+    rows = nextRows;
+    rowMap = new Map(rows.map(row => [keyOf(row), row]));
+    // 正在播放的队列只同步最新元数据，不重载 audio，避免打断播放
+    queue = queue.map(r => rowMap.get(keyOf(r)) || r);
+    const oldKeys = new Set(picks.map(keyOf));
+    picks = picks.filter(r => rowMap.has(keyOf(r))).slice(0, 12);
+    if (picks.length < 12) {
+        picks = [...picks, ...sampleRows(rows.filter(r => !oldKeys.has(keyOf(r))), 12 - picks.length)].slice(0, 12);
+    }
+    render();
+}
+async function silentRefreshLibrary() {
+    if (document.hidden || autoRefreshBusy) return;
+    autoRefreshBusy = true;
+    $('autoRefreshToggleBtn').classList.add('loading');
+    try {
+        const res = await fetch('/api/library');
+        if (!res.ok) return;
+        const next = await res.json();
+        if (librarySignature(next) === librarySignature(rows)) return;
+        const focusId = document.activeElement?.id;
+        const selStart = focusId === 'searchBox' ? $('searchBox').selectionStart : null;
+        const scrollTop = $('mainContent').scrollTop;
+        applyLibraryRows(next);
+        if (focusId === 'searchBox' && $('searchBox')) {
+            $('searchBox').focus();
+            if (selStart !== null) $('searchBox').setSelectionRange(selStart, selStart);
+        }
+        $('mainContent').scrollTop = scrollTop;
+    } catch (err) {
+        console.error('自动刷新失败', err);
+    } finally {
+        autoRefreshBusy = false;
+        $('autoRefreshToggleBtn').classList.remove('loading');
+    }
+}
+function updateAutoRefreshUi() {
+    const label = $('autoRefresh');
+    const btn = $('autoRefreshToggleBtn');
+    if (label) label.textContent = autoRefreshEnabled ? `自动刷新: ${autoRefreshCountdown}s` : '自动刷新: 已关闭';
+    if (btn) {
+        btn.classList.toggle('active', autoRefreshEnabled);
+        btn.setAttribute('aria-pressed', String(autoRefreshEnabled));
+        btn.title = autoRefreshEnabled ? '关闭自动刷新' : '开启自动刷新';
+    }
+}
+function startAutoRefresh() {
+    stopAutoRefresh();
+    if (!autoRefreshEnabled) return;
+    autoRefreshTimer = setInterval(() => {
+        autoRefreshCountdown--;
+        if (autoRefreshCountdown <= 0) {
+            autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
+            silentRefreshLibrary();
+        }
+        updateAutoRefreshUi();
+    }, 1000);
+    updateAutoRefreshUi();
+}
+function stopAutoRefresh() {
+    if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+    updateAutoRefreshUi();
+}
+function setAutoRefreshEnabled(enabled) {
+    autoRefreshEnabled = enabled;
+    try { localStorage.setItem(AUTO_REFRESH_KEY, enabled ? '1' : '0'); } catch { /* 忽略存储失败 */ }
+    autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
+    if (enabled) startAutoRefresh();
+    else stopAutoRefresh();
+    showToast(enabled ? '已开启自动刷新（每 60 秒）' : '已关闭自动刷新');
+}
+function loadAutoRefreshPreference() {
+    const saved = localStorage.getItem(AUTO_REFRESH_KEY);
+    autoRefreshEnabled = saved === null ? true : saved === '1';
+    autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
 }
 function downloadJson(filename, data) {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -1421,12 +1550,9 @@ function bindProgress(input) {
 // ---- 事件绑定 ----
 function bindEvents() {
     $('themeToggle').addEventListener('click', toggleTheme);
-    $('uiSwitchBtn').addEventListener('click', () => {
-        localStorage.setItem(UI_KEY, 'classic');
-        location.href = '/play.html';
-    });
     $('createPlaylistBtn').addEventListener('click', createPlaylist);
     $('refreshLibBtn').addEventListener('click', refreshLibrary);
+    $('autoRefreshToggleBtn').addEventListener('click', () => setAutoRefreshEnabled(!autoRefreshEnabled));
     $('helpBtn').addEventListener('click', showHelp);
     $('importPlBtn').addEventListener('click', () => $('importPlFile').click());
     $('importPlFile').addEventListener('change', (e) => {
@@ -1571,6 +1697,7 @@ function bindEvents() {
             try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* 忽略不支持的动作 */ }
         }
     }
+    window.addEventListener('hashchange', applyRoute);
     document.addEventListener('fullscreenchange', () => {
         updateFullscreenButton();
         if (bigscreenOpen) setTimeout(resizeSpectrum, 100);
@@ -1595,6 +1722,7 @@ function bindEvents() {
 
 // ---- 初始化 ----
 async function init() {
+    if (!location.hash) history.replaceState(null, '', '#/home');
     applyTheme(localStorage.getItem(THEME_KEY) || getSystemTheme(), false);
     const storedVolume = localStorage.getItem(VOLUME_KEY);
     savedVolume = storedVolume === null ? 80 : Math.max(0, Math.min(100, Number(storedVolume) || 0));
@@ -1604,6 +1732,7 @@ async function init() {
     loadPlaylists();
     loadRecent();
     loadSearchHistory();
+    loadAutoRefreshPreference();
     try {
         // 优先用 bootstrap 聚合接口（命中 preload）；旧服务端可能尚无该接口，回退到 /api/library
         let libraryRows;
@@ -1619,11 +1748,12 @@ async function init() {
         rows = libraryRows;
         rowMap = new Map(rows.map(row => [keyOf(row), row]));
         picks = sampleRows(rows, 12);
-        render();
+        applyRoute();
         handleShareParams();
     } catch (err) {
         console.error('曲库加载失败', err);
         $('mainContent').innerHTML = `<div class="empty-state">${ICON.music}<p>曲库加载失败，请刷新重试</p></div>`;
     }
+    startAutoRefresh();
 }
 init();
