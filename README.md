@@ -262,7 +262,7 @@ data/library.db  SQLite：每首歌的元数据 + mtime + size + sha256 + 歌词
 ```
 ├── server.js          # 后端：路由 / 静态文件 / 代理 / 流式响应
 ├── songstore.js       # 歌曲信息 SQLite 元数据库 + 增量扫描（mtime/size/sha256）
-├── new_play.html      # SPA 单页入口
+├── index.html         # SPA 单页入口
 ├── new_script.js      # 前端逻辑（hash 路由 / 播放 / 歌单 / 自动刷新）
 ├── new_style.css      # 样式表
 ├── favicon.svg        # 网站图标

@@ -18,7 +18,7 @@ const CONFIG = {
     DB_FILE: join(__dirname, 'data', 'library.db'),
     COVER_DIR: join(__dirname, 'data', 'covers'),
     // 允许的静态文件
-    STATIC_ALLOWED: new Set(['favicon.svg', 'new_play.html', 'new_style.css', 'new_script.js']),
+    STATIC_ALLOWED: new Set(['favicon.svg', 'index.html', 'new_play.html', 'new_style.css', 'new_script.js']),
     // 音频扩展名
     AUDIO_EXTS: new Set(['.mp3', '.aac', '.flac', '.wav', '.ogg', '.m4a', '.wma']),
     // MIME 映射
@@ -82,7 +82,7 @@ function safeMusicPath(folder, song) {
 }
 
 function safeStaticPath(reqPath) {
-    if (reqPath === '') return join(__dirname, 'new_play.html'); // '/' SPA 入口
+    if (reqPath === '' || reqPath === 'new_play.html') return join(__dirname, 'index.html'); // '/' SPA 入口，兼容旧链接
     if (CONFIG.STATIC_ALLOWED.has(reqPath)) return join(__dirname, reqPath);
     return null;
 }
