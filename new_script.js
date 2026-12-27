@@ -40,6 +40,15 @@ function formatTime(seconds) {
     const rest = Math.floor(s % 60).toString().padStart(2, '0');
     return `${m}:${rest}`;
 }
+function formatAddedAt(value, full = false) {
+    if (!value) return '-';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '-';
+    const pad = n => String(n).padStart(2, '0');
+    const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return full ? `${date} ${time}` : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+}
 function parseLrc(lrcText) {
     const lines = [];
     if (!lrcText || typeof lrcText !== 'string') return lines;
@@ -186,11 +195,12 @@ function sortRows(list) {
         if (sortBy === 'title') cmp = displayTitle(a).localeCompare(displayTitle(b), 'zh');
         else if (sortBy === 'artist') cmp = displayArtist(a).localeCompare(displayArtist(b), 'zh');
         else if (sortBy === 'duration') cmp = (Number(a.duration) || 0) - (Number(b.duration) || 0);
+        else if (sortBy === 'added') cmp = (Date.parse(a.parsed_at) || 0) - (Date.parse(b.parsed_at) || 0);
         return cmp * dir;
     });
 }
 function sortBarHtml() {
-    const buttons = [['default', '默认'], ['title', '标题'], ['artist', '歌手'], ['duration', '时长']]
+    const buttons = [['default', '默认'], ['title', '标题'], ['artist', '歌手'], ['duration', '时长'], ['added', '入库时间']]
         .map(([key, label]) => `<button type="button" class="sort-btn ${sortBy === key ? 'active' : ''}" data-sort="${key}">${label}</button>`).join('');
     return `
         <div class="sort-bar">
@@ -588,7 +598,8 @@ function renderMain() {
     else renderHome(main);
 }
 function cardCoverHtml(row) {
-    return `<div class="card-cover">${ICON.music}${row ? `<img class="cover-img" src="${coverUrl(row)}" alt="">` : ''}</div>`;
+    const title = row?.parsed_at ? ` title="入库：${escapeAttr(formatAddedAt(row.parsed_at, true))}"` : '';
+    return `<div class="card-cover"${title}>${ICON.music}${row ? `<img class="cover-img" src="${coverUrl(row)}" alt="">` : ''}</div>`;
 }
 function songCardHtml(row) {
     const key = keyOf(row);
@@ -779,6 +790,7 @@ function songRowHtml(row, index, playlistName) {
             <div class="row-title"><img class="mini-cover cover-img" src="${coverUrl(row)}" alt=""><span class="ellipsis">${escapeHtml(displayTitle(row))}</span></div>
             <span class="row-cell col-artist" title="${escapeAttr(displayArtist(row))}">${escapeHtml(displayArtist(row))}</span>
             <span class="row-cell col-album" title="${escapeAttr(row.album || '')}">${escapeHtml(row.album || '-')}</span>
+            <span class="row-cell col-added" title="${escapeAttr(formatAddedAt(row.parsed_at, true))}">${escapeHtml(formatAddedAt(row.parsed_at))}</span>
             <span class="row-cell">${formatTime(row.duration)}</span>
             <span class="row-actions">
                 <button type="button" class="icon-btn like-btn ${liked ? 'on' : ''}" data-like="${escapeAttr(key)}" title="${liked ? '取消喜欢' : '加入我喜欢的'}">${ICON.heart}</button>
@@ -805,7 +817,7 @@ function songTableHtml(list, emptyText, playlistName) {
     return `
         ${selectionMode ? batchBarHtml(playlistName) : ''}
         <div class="song-table">
-            <div class="song-row head"><span></span><span>标题</span><span class="col-artist">歌手</span><span class="col-album">专辑</span><span>时长</span><span></span></div>
+            <div class="song-row head"><span></span><span>标题</span><span class="col-artist">歌手</span><span class="col-album">专辑</span><span class="col-added">入库</span><span>时长</span><span></span></div>
             ${list.map((row, i) => songRowHtml(row, i, playlistName)).join('')}
         </div>
     `;
@@ -1079,6 +1091,7 @@ function updateBigscreenTrack(row) {
     if (!row) return;
     $('bigTitle').textContent = displayTitle(row);
     $('bigArtist').textContent = displayArtist(row);
+    $('bigAdded').textContent = row.parsed_at ? `入库于 ${formatAddedAt(row.parsed_at, true)}` : '';
     $('bigCurrent').textContent = '0:00';
     $('bigTotal').textContent = formatTime(row.duration);
     $('bigProgress').value = '0';
@@ -1342,7 +1355,7 @@ async function refreshLibrary() {
     }
 }
 function librarySignature(list) {
-    return JSON.stringify(list.map(r => [r.folder, r.filename, r.title, r.artist, r.album, r.duration]));
+    return JSON.stringify(list.map(r => [r.folder, r.filename, r.title, r.artist, r.album, r.duration, r.parsed_at]));
 }
 function applyLibraryRows(nextRows) {
     rows = nextRows;

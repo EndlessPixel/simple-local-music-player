@@ -461,7 +461,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
         getLibrary() {
             return db.prepare(`SELECT relpath, folder, filename, sha256,
                 artist, title, album, track_no, genre, year,
-                duration, codec, container, sample_rate, bitrate, size
+                duration, codec, container, sample_rate, bitrate, size, parsed_at
                 FROM songs ORDER BY folder, filename`).all();
         },
 
