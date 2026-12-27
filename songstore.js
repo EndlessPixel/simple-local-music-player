@@ -42,6 +42,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
         lyrics_src  TEXT,                      -- 'embedded' | 'lrc' | NULL
         lrc_relpath TEXT,                      -- 外部 .lrc 相对路径（当来源为 lrc 时）
         lrc_mtime_ms INTEGER,                  -- 外部 .lrc 的 mtime，用于校验失效
+        lrc_size    INTEGER,                   -- 外部 .lrc 的大小，配合 mtime 校验
         cover_mime  TEXT,                      -- NULL=未知；''=已确认无封面；非空=已有封面缓存
         parsed_at   TEXT,
         meta_rev    INTEGER NOT NULL DEFAULT 1 -- 解析版本：1=旧库待回填 2=已含 album/track_no/genre/year
@@ -56,21 +57,22 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
         track_no: 'INTEGER',
         genre: 'TEXT',
         year: 'INTEGER',
-        meta_rev: 'INTEGER NOT NULL DEFAULT 1'
+        meta_rev: 'INTEGER NOT NULL DEFAULT 1',
+        lrc_size: 'INTEGER'
     };
     for (const [name, ddl] of Object.entries(migrateCols)) {
         if (!tblCols.has(name)) db.exec(`ALTER TABLE songs ADD COLUMN ${name} ${ddl}`);
     }
 
     const stmtRow = db.prepare('SELECT * FROM songs WHERE relpath = ?');
-    const stmtLight = db.prepare('SELECT relpath, mtime_ms, size, meta_rev FROM songs');
+    const stmtLight = db.prepare('SELECT relpath, folder, filename, mtime_ms, size, meta_rev, lyrics, lyrics_src, lrc_relpath, lrc_mtime_ms, lrc_size FROM songs');
     const stmtFolder = db.prepare('SELECT folder, filename FROM songs ORDER BY folder, filename');
     const stmtUpsert = db.prepare(`INSERT INTO songs (
             relpath, folder, filename, mtime_ms, size, sha256,
             artist, title, album, track_no, genre, year,
             duration, codec, container, sample_rate, bitrate,
-            lyrics, lyrics_src, lrc_relpath, lrc_mtime_ms, cover_mime, parsed_at, meta_rev
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            lyrics, lyrics_src, lrc_relpath, lrc_mtime_ms, lrc_size, cover_mime, parsed_at, meta_rev
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(relpath) DO UPDATE SET
             folder = excluded.folder,
             filename = excluded.filename,
@@ -92,12 +94,14 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             lyrics_src = excluded.lyrics_src,
             lrc_relpath = excluded.lrc_relpath,
             lrc_mtime_ms = excluded.lrc_mtime_ms,
+            lrc_size = excluded.lrc_size,
             cover_mime = NULL,                -- 内容变化后封面状态未知，按需重新确认
             parsed_at = excluded.parsed_at,
             meta_rev = excluded.meta_rev`);
     const stmtDel = db.prepare('DELETE FROM songs WHERE relpath = ?');
     const stmtSetCover = db.prepare('UPDATE songs SET cover_mime = ? WHERE relpath = ?');
-    const stmtSetLyrics = db.prepare('UPDATE songs SET lyrics = ?, lyrics_src = ?, lrc_mtime_ms = ? WHERE relpath = ?');
+    const stmtSetLyrics = db.prepare('UPDATE songs SET lyrics = ?, lyrics_src = ?, lrc_relpath = ?, lrc_mtime_ms = ?, lrc_size = ? WHERE relpath = ?');
+    const stmtClearLyrics = db.prepare('UPDATE songs SET lyrics = NULL, lyrics_src = NULL, lrc_relpath = NULL, lrc_mtime_ms = NULL, lrc_size = NULL WHERE relpath = ?');
     // 老库元数据回填：文件未变化时只补齐标签字段，保留歌词 / 封面状态
     const stmtBackfill = db.prepare(`UPDATE songs SET
         artist = ?, title = ?, album = ?, track_no = ?, genre = ?, year = ?,
@@ -114,28 +118,95 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
         return hash.digest('hex');
     };
 
-    // 在歌曲同目录下寻找伴唱 LRC（大小写不敏感，按目录缓存一次 readdir）
-    const findLrcInDir = async (dirAbs, dirIndexCache, songName) => {
-        let index = dirIndexCache.get(dirAbs);
-        if (!index) {
-            try {
-                const entries = await fsp.readdir(dirAbs);
-                index = new Map(entries.map(e => [e.toLowerCase(), e]));
-            } catch {
-                index = new Map();
-            }
-            dirIndexCache.set(dirAbs, index);
+    const MAX_LRC_SIZE = 2 * 1024 * 1024;
+    const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+    const GBK_DECODER = new TextDecoder('gb18030');
+    // 读取外部 LRC：UTF-8（含 BOM）优先，GBK/GB18030 兜底，避免中文歌词乱码
+    const readLrcText = async (abs) => {
+        const buf = await fsp.readFile(abs);
+        let text;
+        try { text = UTF8_DECODER.decode(buf); }
+        catch { text = GBK_DECODER.decode(buf); }
+        return text.replace(/^\uFEFF/, '');
+    };
+    // 归一化文件名：小写、全角转半角、去标点与空白，用于容错匹配
+    const normalizeName = (name) => String(name || '')
+        .replace(/^\uFEFF/, '')
+        .toLowerCase()
+        .replace(/[\uff01-\uff5e]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+        .replace(/\.(lrc|mp3|flac|wav|ogg|m4a|aac|wma)$/i, '')
+        .replace(/[_\-\s（）()[\]【】·.,，、]+/g, '');
+    // 按目录缓存一次 readdir + LRC 的 mtime/size 签名
+    const getDirIndex = (dirAbs, dirIndexCache) => {
+        let cached = dirIndexCache.get(dirAbs);
+        if (!cached) {
+            cached = (async () => {
+                let entries = [];
+                try { entries = await fsp.readdir(dirAbs); } catch { /* 忽略读取失败 */ }
+                const index = new Map(entries.map(e => [e.toLowerCase(), e]));
+                const lrcs = [];
+                let audioCount = 0;
+                for (const name of entries) {
+                    const ext = extname(name).toLowerCase();
+                    if (LRC_EXTENSIONS.includes(ext)) {
+                        try {
+                            const st = await fsp.stat(join(dirAbs, name));
+                            if (st.isFile() && st.size <= MAX_LRC_SIZE) {
+                                lrcs.push({ name, mtimeMs: Math.round(st.mtimeMs), size: st.size });
+                            }
+                        } catch { /* 忽略 stat 失败 */ }
+                    } else if (exts.has(ext)) audioCount++;
+                }
+                lrcs.sort((a, b) => a.name.localeCompare(b.name));
+                const signature = lrcs.map(l => `${l.name}|${l.mtimeMs}|${l.size}`).join(';');
+                return { index, lrcs, audioCount, signature };
+            })();
+            dirIndexCache.set(dirAbs, cached);
         }
+        return cached;
+    };
+    // 在歌曲同目录寻找伴唱 LRC：精确后缀 → 归一化容错 → 单曲目录唯一 LRC 兜底
+    const findLrcInIndex = (dirInfo, songName) => {
         const dot = songName.lastIndexOf('.');
         const base = dot > 0 ? songName.slice(0, dot) : songName;
         for (const suffix of LRC_SUFFIXES) {
-            const b = `${base}${suffix}`.toLowerCase();
+            const key = `${base}${suffix}`.toLowerCase();
             for (const ext of LRC_EXTENSIONS) {
-                const hit = index.get(b + ext.toLowerCase());
+                const hit = dirInfo.index.get(key + ext.toLowerCase());
                 if (hit) return hit;
             }
         }
+        for (const l of dirInfo.lrcs) {
+            const normLrc = normalizeName(l.name);
+            for (const suffix of LRC_SUFFIXES) {
+                if (normLrc === normalizeName(`${base}${suffix}`)) return l.name;
+            }
+        }
+        if (dirInfo.lrcs.length === 1 && dirInfo.audioCount === 1) return dirInfo.lrcs[0].name;
         return null;
+    };
+    // 仅更新歌词字段（不重解析音频 / 不重算 sha256），供增量扫描与 /api/lyrics 自愈复用
+    const resolveLyricsForSong = async (relpath, folder, filename, row, dirIndexCache) => {
+        if (row.lyrics_src === 'embedded' && row.lyrics) return false; // 内嵌歌词优先
+        const dirAbs = folder === '.' ? musicDir : join(musicDir, folder);
+        const dirInfo = await getDirIndex(dirAbs, dirIndexCache);
+        const lrcName = findLrcInIndex(dirInfo, filename);
+        const lrc = lrcName ? dirInfo.lrcs.find(l => l.name === lrcName) : null;
+        if (lrc) {
+            const lrcRel = folder === '.' ? lrc.name : `${folder}/${lrc.name}`;
+            if (row.lyrics_src === 'lrc' && row.lrc_relpath === lrcRel &&
+                row.lrc_mtime_ms === lrc.mtimeMs && row.lrc_size === lrc.size && row.lyrics) return false;
+            try {
+                const text = await readLrcText(join(dirAbs, lrc.name));
+                stmtSetLyrics.run(text, 'lrc', lrcRel, lrc.mtimeMs, lrc.size, relpath);
+                return true;
+            } catch { return false; }
+        }
+        if (row.lyrics_src === 'lrc') {
+            stmtClearLyrics.run(relpath);
+            return true;
+        }
+        return false;
     };
 
     // 解析单个音频：一次性拿到格式信息 + 内嵌歌词文本（封面按需另解析）
@@ -161,7 +232,10 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             out.container = format.container || null;
             out.sample_rate = format.sampleRate || null;
             out.bitrate = format.bitrate || null;
-            out.embeddedLyrics = common.lyrics?.[0]?.text || null;
+            const lyricItems = Array.isArray(common.lyrics) ? common.lyrics : [];
+            const timed = lyricItems.find(l => /\[\d{1,3}:\d{1,2}/.test(l?.text || ''));
+            const longest = lyricItems.map(l => l?.text || '').filter(Boolean).sort((a, b) => b.length - a.length)[0] || null;
+            out.embeddedLyrics = timed?.text || longest;
         } catch (err) {
             console.warn(`[store] 元数据解析失败，仍保留文件条目: ${abs} -> ${err.message}`);
             out.failed = true;
@@ -175,23 +249,22 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
         let sha256 = null;
         try { sha256 = await sha256File(abs); } catch (err) { console.warn(`[store] sha256 失败: ${abs} -> ${err.message}`); }
 
-        let lyrics = null, lyrics_src = null, lrc_relpath = null, lrc_mtime_ms = null;
+        let lyrics = null, lyrics_src = null, lrc_relpath = null, lrc_mtime_ms = null, lrc_size = null;
         if (parsed.embeddedLyrics) {
             lyrics = parsed.embeddedLyrics;
             lyrics_src = 'embedded';
         } else {
             const dirAbs = folder === '.' ? musicDir : join(musicDir, folder);
-            const lrcName = await findLrcInDir(dirAbs, dirIndexCache, filename);
-            if (lrcName) {
-                const lrcPath = join(dirAbs, lrcName);
+            const dirInfo = await getDirIndex(dirAbs, dirIndexCache);
+            const lrcName = findLrcInIndex(dirInfo, filename);
+            const lrc = lrcName ? dirInfo.lrcs.find(l => l.name === lrcName) : null;
+            if (lrc) {
                 try {
-                    const lst = await fsp.stat(lrcPath);
-                    if (lst.isFile() && lst.size <= 2 * 1024 * 1024) {
-                        lyrics = await fsp.readFile(lrcPath, 'utf-8');
-                        lyrics_src = 'lrc';
-                        lrc_relpath = folder === '.' ? lrcName : `${folder}/${lrcName}`;
-                        lrc_mtime_ms = Math.round(lst.mtimeMs);
-                    }
+                    lyrics = await readLrcText(join(dirAbs, lrc.name));
+                    lyrics_src = 'lrc';
+                    lrc_relpath = folder === '.' ? lrc.name : `${folder}/${lrc.name}`;
+                    lrc_mtime_ms = lrc.mtimeMs;
+                    lrc_size = lrc.size;
                 } catch { /* 读取/匹配 LRC 失败则视为无外置歌词 */ }
             }
         }
@@ -200,7 +273,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             relpath, folder, filename, Math.round(st.mtimeMs), st.size, sha256,
             parsed.artist, parsed.title, parsed.album, parsed.track_no, parsed.genre, parsed.year,
             parsed.duration, parsed.codec, parsed.container, parsed.sample_rate, parsed.bitrate,
-            lyrics, lyrics_src, lrc_relpath, lrc_mtime_ms,
+            lyrics, lyrics_src, lrc_relpath, lrc_mtime_ms, lrc_size,
             null, new Date().toISOString(), 2
         );
         return stmtRow.get(relpath);
@@ -224,7 +297,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
         if (syncing) return { skipped: true };
         syncing = true;
         const t0 = Date.now();
-        let added = 0, updated = 0, removed = 0, unchanged, backfilled = 0;
+        let added = 0, updated = 0, removed = 0, unchanged, backfilled = 0, lyricsUpdated = 0;
         try {
             // 1) 遍历磁盘
             const disk = [];
@@ -265,25 +338,39 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             }
 
             // 3) 待处理：全量入库 = 新增 + mtime/size 变化；
-            //    轻量回填 = 文件未变但 meta_rev < 2 的旧库行（老库首次升级自动补齐新字段）
+            //    轻量回填 = 文件未变但 meta_rev < 2 的旧库行；
+            //    歌词刷新 = 音频未变但同目录 LRC 新增 / 修改 / 删除（仅 UPDATE 歌词列）
             const toParse = [];
             const toBackfill = [];
+            const toLyrics = [];
+            const dirIndexCache = new Map();
             for (const d of disk) {
                 const row = existing.get(d.relpath);
                 if (!row || row.mtime_ms !== d.mtimeMs || row.size !== d.size) {
                     toParse.push(d);
                 } else if ((row.meta_rev ?? 0) < 2) {
                     toBackfill.push(d);
+                } else {
+                    const dirAbs = d.folder === '.' ? musicDir : join(musicDir, d.folder);
+                    const dirInfo = await getDirIndex(dirAbs, dirIndexCache);
+                    const lrcName = findLrcInIndex(dirInfo, d.filename);
+                    const lrc = lrcName ? dirInfo.lrcs.find(l => l.name === lrcName) : null;
+                    const lrcRel = lrc ? (d.folder === '.' ? lrc.name : `${d.folder}/${lrc.name}`) : null;
+                    const same = row.lyrics_src === 'lrc' && lrc && row.lrc_relpath === lrcRel &&
+                        row.lrc_mtime_ms === lrc.mtimeMs && row.lrc_size === lrc.size && !!row.lyrics;
+                    const noLrcExpected = !lrc && row.lyrics_src !== 'lrc';
+                    const embeddedKeep = row.lyrics_src === 'embedded' && !!row.lyrics;
+                    if (!same && !noLrcExpected && !embeddedKeep) toLyrics.push(d);
                 }
             }
-            unchanged = disk.length - toParse.length - toBackfill.length;
+            unchanged = disk.length - toParse.length - toBackfill.length - toLyrics.length;
 
-            // 4) 并发处理：全量入库 / 轻量回填共用同一组 worker
+            // 4) 并发处理：全量入库 / 轻量回填 / 歌词刷新共用同一组 worker
             const tasks = [
                 ...toParse.map(d => ({ d, kind: 'full' })),
-                ...toBackfill.map(d => ({ d, kind: 'backfill' }))
+                ...toBackfill.map(d => ({ d, kind: 'backfill' })),
+                ...toLyrics.map(d => ({ d, kind: 'lyrics' }))
             ];
-            const dirIndexCache = new Map();
             let cursor = 0;
             const worker = async () => {
                 while (cursor < tasks.length) {
@@ -293,6 +380,11 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                             await inspectAndStore(d.abs, d.relpath, d.folder, d.filename,
                                 { mtimeMs: d.mtimeMs, size: d.size }, dirIndexCache);
                             if (existing.has(d.relpath)) updated++; else added++;
+                        } else if (kind === 'lyrics') {
+                            const row = stmtRow.get(d.relpath);
+                            if (row && await resolveLyricsForSong(d.relpath, d.folder, d.filename, row, dirIndexCache)) {
+                                lyricsUpdated++;
+                            }
                         } else {
                             const parsed = await parseTrack(d.abs);
                             if (!parsed.failed) {
@@ -339,7 +431,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
 
             db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
             return {
-                total: disk.length, added, updated, removed, unchanged, backfilled,
+                total: disk.length, added, updated, removed, unchanged, backfilled, lyricsUpdated,
                 ms: Date.now() - t0
             };
         } catch (err) {
@@ -401,35 +493,34 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             return row || null;
         },
 
-        // /api/lyrics —— 纯库读；外部 LRC 来源校验一次 mtime，变化则重读回写
+        // /api/lyrics —— 纯库读；LRC 新增/修改/删除时自愈回写，不依赖定时扫描
         async getLyrics(rel) {
             const fresh = await ensureFresh(rel);
             if (!fresh) return null;
-            const row = fresh.row;
-            if (!row.lyrics || row.lyrics_src !== 'lrc' || !row.lrc_relpath) {
-                return row.lyrics || null;
+            let row = fresh.row;
+            if (row.lyrics_src === 'embedded' && row.lyrics) return row.lyrics;
+            if (row.lyrics_src === 'lrc' && row.lrc_relpath) {
+                const lrcPath = join(musicDir, row.lrc_relpath);
+                let lst = null;
+                try { lst = await fsp.stat(lrcPath); } catch { /* 文件已删除 */ }
+                if (!lst || !lst.isFile()) {
+                    stmtClearLyrics.run(rel);
+                    row = stmtRow.get(rel);
+                } else if (Math.round(lst.mtimeMs) !== row.lrc_mtime_ms || lst.size !== row.lrc_size) {
+                    if (lst.size <= MAX_LRC_SIZE) {
+                        try {
+                            const text = await readLrcText(lrcPath);
+                            stmtSetLyrics.run(text, 'lrc', row.lrc_relpath, Math.round(lst.mtimeMs), lst.size, rel);
+                            row = stmtRow.get(rel);
+                        } catch { /* 沿用库中歌词 */ }
+                    }
+                }
+            } else if (!row.lyrics) {
+                // 库中尚无歌词：现场在磁盘查找同名 LRC 并回写
+                await resolveLyricsForSong(rel, row.folder, row.filename, row, new Map());
+                row = stmtRow.get(rel);
             }
-            const lrcPath = join(musicDir, row.lrc_relpath);
-            let lst;
-            try {
-                lst = await fsp.stat(lrcPath);
-            } catch {
-                lst = null;
-            }
-            if (!lst) {
-                // 外部 LRC 已不存在：清空库中记录
-                db.prepare('UPDATE songs SET lyrics = NULL, lyrics_src = NULL, lrc_relpath = NULL, lrc_mtime_ms = NULL WHERE relpath = ?').run(rel);
-                return null;
-            }
-            try {
-                if (Math.round(lst.mtimeMs) === row.lrc_mtime_ms) return row.lyrics;
-                if (lst.size > 2 * 1024 * 1024) return row.lyrics;
-                const text = await fsp.readFile(lrcPath, 'utf-8');
-                stmtSetLyrics.run(text, 'lrc', Math.round(lst.mtimeMs), rel);
-                return text;
-            } catch {
-                return row.lyrics || null;
-            }
+            return row.lyrics || null;
         },
 
         // /api/cover —— 读内容寻址缓存文件；首次才解析音频并落盘

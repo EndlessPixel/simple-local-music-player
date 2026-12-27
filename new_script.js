@@ -43,25 +43,30 @@ function formatTime(seconds) {
 function parseLrc(lrcText) {
     const lines = [];
     if (!lrcText || typeof lrcText !== 'string') return lines;
-    const regex = /\[(\d{1,3}):(\d{1,2})(?:\.(\d{1,3}))?\]/g;
-    for (const line of lrcText.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const matchRegex = new RegExp(regex.source, 'g');
+    const text = lrcText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const tag = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+    const meta = /^\[(?:ti|ar|al|by|offset|re|ve|length|encoding|lrc|la|ls|tool)\s*:/i;
+    const plain = [];
+    for (const raw of text.split('\n')) {
+        const trimmed = raw.trim();
+        if (!trimmed || meta.test(trimmed)) continue;
+        const matchRegex = new RegExp(tag.source, 'g');
         const timestamps = [];
         let match;
         while ((match = matchRegex.exec(trimmed)) !== null) {
             const mins = parseInt(match[1], 10);
             const secs = parseInt(match[2], 10);
+            if (secs >= 60) continue;
             const ms = match[3] ? parseInt(match[3].padEnd(3, '0'), 10) : 0;
             timestamps.push(mins * 60 + secs + ms / 1000);
         }
-        if (!timestamps.length) continue;
-        const text = trimmed.replace(regex, '').trim();
-        if (!text) continue;
-        for (const time of timestamps) lines.push({ time, text });
+        const content = trimmed.replace(tag, '').trim();
+        if (!content) continue;
+        if (!timestamps.length) { plain.push(content); continue; }
+        for (const time of timestamps) lines.push({ time, text: content });
     }
-    return lines.sort((a, b) => a.time - b.time);
+    if (lines.length) return lines.sort((a, b) => a.time - b.time);
+    return plain.map(content => ({ time: 0, text: content }));
 }
 function debounce(fn, delay) {
     let timer;
@@ -1029,15 +1034,7 @@ function renderBigLyrics() {
     bigLyricIndex = -1;
 }
 let lyricsToken = 0;
-let bigLyricsKey = '';
 async function loadBigLyrics(row) {
-    const key = row ? keyOf(row) : '';
-    if (key && bigLyricsKey === key) {
-        renderBigLyrics();
-        updateBigLyrics(audio.currentTime);
-        return;
-    }
-    bigLyricsKey = key;
     const token = ++lyricsToken;
     bigLyrics = [];
     bigLyricIndex = -1;
@@ -1333,6 +1330,7 @@ async function refreshLibrary() {
         rowMap = new Map(rows.map(row => [keyOf(row), row]));
         picks = sampleRows(rows, 12);
         render();
+        if (bigscreenOpen) loadBigLyrics(queue[queueIndex]);
         showToast(`曲库已更新，共 ${rows.length} 首`);
     } catch (err) {
         console.error('刷新曲库失败', err);
@@ -1357,6 +1355,7 @@ function applyLibraryRows(nextRows) {
         picks = [...picks, ...sampleRows(rows.filter(r => !oldKeys.has(keyOf(r))), 12 - picks.length)].slice(0, 12);
     }
     render();
+    if (bigscreenOpen) loadBigLyrics(queue[queueIndex]);
 }
 async function silentRefreshLibrary() {
     if (document.hidden || autoRefreshBusy) return;
@@ -1366,7 +1365,10 @@ async function silentRefreshLibrary() {
         const res = await fetch('/api/library');
         if (!res.ok) return;
         const next = await res.json();
-        if (librarySignature(next) === librarySignature(rows)) return;
+        if (librarySignature(next) === librarySignature(rows)) {
+            if (bigscreenOpen) loadBigLyrics(queue[queueIndex]);
+            return;
+        }
         const focusId = document.activeElement?.id;
         const selStart = focusId === 'searchBox' ? $('searchBox').selectionStart : null;
         const scrollTop = $('mainContent').scrollTop;
