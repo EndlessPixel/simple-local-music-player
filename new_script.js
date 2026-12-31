@@ -1322,33 +1322,65 @@ function closeSidebar() {
 }
 
 // ---- 曲库 / 歌单导入导出 / 播放设置 ----
+// 扫描进度显示：借用顶栏自动刷新标签，扫描期间覆盖为「扫描中 done/total」
+let scanUiActive = false;
+function updateScanUi(progress) {
+    const label = $('autoRefresh');
+    if (!label) return;
+    if (progress && progress.scanning) {
+        scanUiActive = true;
+        label.textContent = `扫描中 ${progress.done}/${progress.total}`;
+    } else {
+        scanUiActive = false;
+        updateAutoRefreshUi();
+    }
+}
+async function pollScanProgress() {
+    for (;;) {
+        await new Promise(r => setTimeout(r, 400));
+        let progress;
+        try {
+            const res = await fetch('/api/scan-progress');
+            progress = await res.json();
+        } catch { break; }
+        if (!progress?.scanning) { updateScanUi(null); return; }
+        updateScanUi(progress);
+    }
+}
+async function applyFreshLibrary() {
+    const libRes = await fetch('/api/library');
+    if (!libRes.ok) throw new Error(String(libRes.status));
+    applyLibraryRows(await libRes.json());
+    autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
+    updateAutoRefreshUi();
+}
 async function refreshLibrary() {
     const btn = $('refreshLibBtn');
     if (btn.classList.contains('loading')) return;
     btn.classList.add('loading');
     try {
         showToast('正在扫描曲库...');
+        updateScanUi({ scanning: true, done: 0, total: 0 });
+        // 并行轮询扫描进度；wait=1 阻塞等待扫描完成
+        const polling = pollScanProgress();
         const res = await fetch('/api/refresh?wait=1', { method: 'POST' });
-        if (!res.ok) throw new Error(String(res.status));
-        let data = await res.json().catch(() => ({}));
-        // 兼容旧服务端：不支持 wait=1 时轮询等待扫描结束
-        for (let i = 0; data.status === 'scanning' && i < 30; i++) {
-            await new Promise(r => setTimeout(r, 1000));
-            const r2 = await fetch('/api/refresh', { method: 'POST' });
-            data = await r2.json().catch(() => ({}));
+        if (res.status === 429) {
+            const data = await res.json().catch(() => ({}));
+            showToast(data.message || '刷新过于频繁，请稍后再试');
+            await polling;
+            return;
         }
-        const libRes = await fetch('/api/library');
-        if (!libRes.ok) throw new Error(String(libRes.status));
-        rows = await libRes.json();
-        rowMap = new Map(rows.map(row => [keyOf(row), row]));
-        picks = sampleRows(rows, 12);
-        render();
-        if (bigscreenOpen) loadBigLyrics(queue[queueIndex]);
+        if (!res.ok) throw new Error(String(res.status));
+        await res.json().catch(() => ({}));
+        await polling;
+        await applyFreshLibrary();
         showToast(`曲库已更新，共 ${rows.length} 首`);
     } catch (err) {
         console.error('刷新曲库失败', err);
         showToast('刷新曲库失败，请重试');
+        updateScanUi(null);
     } finally {
+        updateScanUi(null);
         btn.classList.remove('loading');
         autoRefreshCountdown = AUTO_REFRESH_INTERVAL;
         updateAutoRefreshUi();
@@ -1401,7 +1433,7 @@ async function silentRefreshLibrary() {
 function updateAutoRefreshUi() {
     const label = $('autoRefresh');
     const btn = $('autoRefreshToggleBtn');
-    if (label) label.textContent = autoRefreshEnabled ? `自动刷新: ${autoRefreshCountdown}s` : '自动刷新: 已关闭';
+    if (label && !scanUiActive) label.textContent = autoRefreshEnabled ? `自动刷新: ${autoRefreshCountdown}s` : '自动刷新: 已关闭';
     if (btn) {
         btn.classList.toggle('active', autoRefreshEnabled);
         btn.setAttribute('aria-pressed', String(autoRefreshEnabled));

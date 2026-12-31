@@ -293,9 +293,22 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
     }
 
     // ---------- 主扫描（增量，与 /api/refresh、定时任务共用）----------
+    // 并发调用共享同一扫描 promise：/api/refresh?wait=1 等待当前扫描完成而非立即返回
+    let syncPromise = null;
+    let scanProgress = { phase: 'idle', done: 0, total: 0 };
+    const setProgress = (phase, done = 0, total = 0) => { scanProgress = { phase, done, total }; };
     async function sync() {
-        if (syncing) return { skipped: true };
+        if (syncPromise) return syncPromise;
         syncing = true;
+        syncPromise = runSync();
+        try {
+            return await syncPromise;
+        } finally {
+            syncing = false;
+            syncPromise = null;
+        }
+    }
+    async function runSync() {
         const t0 = Date.now();
         let added = 0, updated = 0, removed = 0, unchanged, backfilled = 0, lyricsUpdated = 0;
         try {
@@ -372,9 +385,11 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                 ...toLyrics.map(d => ({ d, kind: 'lyrics' }))
             ];
             let cursor = 0;
+            setProgress('parse', 0, tasks.length);
             const worker = async () => {
                 while (cursor < tasks.length) {
                     const { d, kind } = tasks[cursor++];
+                    setProgress('parse', cursor, tasks.length);
                     try {
                         if (kind === 'full') {
                             await inspectAndStore(d.abs, d.relpath, d.folder, d.filename,
@@ -405,6 +420,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             await Promise.all(Array.from({ length: Math.min(PARSE_CONCURRENCY, tasks.length || 1) }, worker));
 
             // 5) 删除消失的文件记录，并清理其封面缓存
+            setProgress('cleanup', 0, removedRows.length);
             db.exec('BEGIN');
             try {
                 for (const row of removedRows) {
@@ -438,7 +454,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             console.error('[store] 同步失败:', err);
             return { error: err.message };
         } finally {
-            syncing = false;
+            setProgress('idle');
         }
     }
 
@@ -446,6 +462,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
     return {
         dbFile,
         isSyncing: () => syncing,
+        getProgress: () => ({ scanning: syncing, ...scanProgress }),
         sync,
 
         // /api/songs 数据：{ folder: [文件名...] }，纯库读

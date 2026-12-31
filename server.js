@@ -32,7 +32,11 @@ const CONFIG = {
     // Content-Security-Policy
     CSP: 'default-src \'self\'; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\' https:; connect-src \'self\' https:; img-src \'self\' data: blob: https:; style-src \'self\' \'unsafe-inline\' https:; font-src \'self\' https:; media-src \'self\' blob: data:',
     // 定时增量同步间隔（毫秒）
-    SCAN_INTERVAL_MS: 1 * 60 * 1000   // 1 分钟
+    SCAN_INTERVAL_MS: 1 * 60 * 1000,  // 1 分钟
+    // /api/refresh 限流：防扫描被滥用打满 CPU（DoS）
+    SCAN_MIN_INTERVAL_MS: 10 * 1000,  // 全局两次触发扫描的最小间隔
+    SCAN_WINDOW_MS: 60 * 1000,        // 每 IP 限流统计窗口
+    SCAN_MAX_PER_WINDOW: 4            // 每 IP 每窗口最多触发次数
 };
 
 // ========== 歌曲信息数据库（SQLite，落盘持久化）==========
@@ -44,6 +48,26 @@ const library = createSongStore({
     coverDir: CONFIG.COVER_DIR,
     exts: CONFIG.AUDIO_EXTS
 });
+
+// ========== /api/refresh 限流（防扫描被滥用打满 CPU / DoS） ==========
+const scanState = {
+    lastTriggerAt: 0,
+    attempts: new Map() // ip -> 触发时间戳数组（仅保留窗口内的记录）
+};
+function scanRateInfo(ip) {
+    const now = Date.now();
+    const stamps = (scanState.attempts.get(ip) || []).filter(t => now - t < CONFIG.SCAN_WINDOW_MS);
+    scanState.attempts.set(ip, stamps);
+    // 防止限流表无限增长：超出阈值时清理过期 IP
+    if (scanState.attempts.size > 1000) {
+        for (const [key, list] of scanState.attempts) {
+            if (!list.length || now - list[list.length - 1] > CONFIG.SCAN_WINDOW_MS) {
+                scanState.attempts.delete(key);
+            }
+        }
+    }
+    return stamps;
+}
 
 // ========== 统一路径安全校验 ==========
 function validatePath(baseDir, subPath) {
@@ -275,27 +299,58 @@ const server = createServer(async (req, res) => {
             return sendJSON(res, 200, withSearchIndex(library.getLibrary()));
         }
 
-        // ---- /api/refresh（后台增量入库，扫描结果不阻塞本次响应）----
+        // ---- /api/refresh（触发增量扫描；限流防 DoS，实时进度见 /api/scan-progress）----
         if (pathname === '/api/refresh' && req.method === 'POST') {
-            if (library.isSyncing()) {
-                return sendJSON(res, 202, { status: 'scanning', message: '已在扫描中' });
+            const ip = req.socket.remoteAddress || 'unknown';
+            const now = Date.now();
+            const stamps = scanRateInfo(ip);
+            const reject = (seconds) => sendJSON(res, 429, {
+                status: 'rate_limited',
+                retryAfter: seconds,
+                message: `刷新过于频繁，请 ${seconds} 秒后再试`
+            });
+            const sendDone = (result) => sendJSON(res, 200, {
+                status: 'done',
+                added: result.added ?? 0,
+                updated: result.updated ?? 0,
+                removed: result.removed ?? 0,
+                total: result.total ?? 0,
+                lyricsUpdated: result.lyricsUpdated ?? 0
+            });
+            const isSyncing = library.isSyncing();
+            // 全局最小触发间隔（扫描进行中不拦截，允许查询 / 等待进度；冷却拒绝不计入窗口）
+            if (!isSyncing && now - scanState.lastTriggerAt < CONFIG.SCAN_MIN_INTERVAL_MS) {
+                return reject(Math.max(1, Math.ceil((scanState.lastTriggerAt + CONFIG.SCAN_MIN_INTERVAL_MS - now) / 1000)));
             }
-            // wait=1：等人为触发的刷新真正完成后再返回，前端才能立刻读到最新列表
+            // 每 IP 窗口限流
+            if (stamps.length >= CONFIG.SCAN_MAX_PER_WINDOW) {
+                return reject(Math.max(1, Math.ceil((stamps[0] + CONFIG.SCAN_WINDOW_MS - now) / 1000)));
+            }
+            stamps.push(now);
+            if (isSyncing) {
+                // 并发共享同一扫描：wait=1 等待完成，否则立即返回当前进度
+                if (query.wait === '1') {
+                    const result = await library.sync();
+                    return sendDone(result);
+                }
+                return sendJSON(res, 202, { status: 'scanning', progress: library.getProgress() });
+            }
+            scanState.lastTriggerAt = now;
+            // wait=1：等待本次扫描完成后返回结果，前端才能立刻读到最新列表
             if (query.wait === '1') {
                 const result = await library.sync();
-                return sendJSON(res, 200, {
-                    status: 'done',
-                    added: result.added,
-                    updated: result.updated,
-                    removed: result.removed,
-                    total: result.total
-                });
+                return sendDone(result);
             }
             library.sync().then(result => {
                 if (result?.error) console.error('[scan] 同步出错:', result.error);
-                else console.log(`[scan] 同步完成: 新增 ${result.added}，更新 ${result.updated}，删除 ${result.removed}，未变 ${result.unchanged}，回填 ${result.backfilled || 0}，耗时 ${result.ms}ms`);
+                else console.log(`[scan] 同步完成: 新增 ${result.added}，更新 ${result.updated}，删除 ${result.removed}，未变 ${result.unchanged}，回填 ${result.backfilled || 0}，歌词 ${result.lyricsUpdated || 0}，耗时 ${result.ms}ms`);
             }).catch(err => console.error('[scan] 同步异常:', err.message));
-            return sendJSON(res, 202, { status: 'scanning' });
+            return sendJSON(res, 202, { status: 'scanning', progress: library.getProgress() });
+        }
+
+        // ---- /api/scan-progress（只读扫描进度，供前端轮询，不受限流约束）----
+        if (pathname === '/api/scan-progress' && req.method === 'GET') {
+            return sendJSON(res, 200, library.getProgress());
         }
 
         // ---- /api/cover（读封面缓存文件；无缓存首次解析后落盘）----
