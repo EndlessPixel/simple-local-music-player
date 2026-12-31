@@ -234,6 +234,24 @@ data/library.db  SQLite：每首歌的元数据 + mtime + size + sha256 + 歌词
 
 </details>
 
+<details>
+<summary><b>日志规范（logger.js）</b></summary>
+
+统一格式：`[时间] 级别 [模块] 消息 key=value…`（控制台 TTY 自动彩色，重定向或 `NO_COLOR=1` 去色）。
+
+| 字段 | 说明 |
+|------|------|
+| 时间 | 本地时间 `MM-DD HH:mm:ss.SSS`；文件内为 ISO 8601 `ts` |
+| 级别 | `trace` < `debug` < `info` < `warn` < `error`，环境变量 `LOG_LEVEL` 控制，默认 `info` |
+| 模块 | `http`（请求）、`server`（启动）、`scan`（扫描调度）、`store`（元数据库/解析） |
+| reqId | 每个请求生成 6 位短 ID，串联该请求的全部日志（入站 debug、访问日志、异常） |
+| 上下文 | `key=value` 字段：method/path/status/ms/ip、扫描统计（added/updated/removed/lyricsUpdated/ms）、限流 retryAfter 等 |
+| 异常 | `warn`/`error` 携带完整堆栈（文件日志写入 `err.stack`） |
+
+**输出分流与性能**：`info` 及以下写 stdout，`warn`/`error` 写 stderr；两类同时以 NDJSON 单行 JSON 追加到 `data/logs/app-<日期>.log`（常驻 WriteStream，按日期自动切换）。低于当前级别的日志在格式化前直接返回（默认配置下 `trace`/`debug` 零成本）；各日志级别约定：`error`=5xx/扫描失败/解析失败（含堆栈），`warn`=4xx/限流触发/可恢复异常，`info`=启动/请求访问/扫描统计，`debug`=入站请求与静态资源命中（`LOG_LEVEL=debug` 开启），`trace`=逐文件扫描决策（`LOG_LEVEL=trace`）。
+
+</details>
+
 ---
 
 ## HTTP API

@@ -9,6 +9,9 @@ import { createHash } from 'crypto';
 import { promises as fsp, createReadStream, mkdirSync } from 'fs';
 import { extname, join } from 'path';
 import { parseFile } from 'music-metadata';
+import { createLogger } from './logger.js';
+
+const storeLog = createLogger('store');
 
 // 外部 LRC 的常见命名变体（用于扫描时发现伴唱文件）
 const LRC_SUFFIXES = ['', '_歌词', '-歌词', '_lrc', '-lrc', '_lyric', '-lyric', '_lyrics', '-lyrics'];
@@ -237,7 +240,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
             const longest = lyricItems.map(l => l?.text || '').filter(Boolean).sort((a, b) => b.length - a.length)[0] || null;
             out.embeddedLyrics = timed?.text || longest;
         } catch (err) {
-            console.warn(`[store] 元数据解析失败，仍保留文件条目: ${abs} -> ${err.message}`);
+            storeLog.warn('元数据解析失败，仍保留文件条目', { file: abs }, err);
             out.failed = true;
         }
         return out;
@@ -247,7 +250,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
     async function inspectAndStore(abs, relpath, folder, filename, st, dirIndexCache) {
         const parsed = await parseTrack(abs);
         let sha256 = null;
-        try { sha256 = await sha256File(abs); } catch (err) { console.warn(`[store] sha256 失败: ${abs} -> ${err.message}`); }
+        try { sha256 = await sha256File(abs); } catch (err) { storeLog.warn('sha256 计算失败', { file: abs }, err); }
 
         let lyrics = null, lyrics_src = null, lrc_relpath = null, lrc_mtime_ms = null, lrc_size = null;
         if (parsed.embeddedLyrics) {
@@ -361,8 +364,10 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                 const row = existing.get(d.relpath);
                 if (!row || row.mtime_ms !== d.mtimeMs || row.size !== d.size) {
                     toParse.push(d);
+                    storeLog.trace('扫描决策', { relpath: d.relpath, kind: row ? 'full(变更)' : 'full(新增)' });
                 } else if ((row.meta_rev ?? 0) < 2) {
                     toBackfill.push(d);
+                    storeLog.trace('扫描决策', { relpath: d.relpath, kind: 'backfill' });
                 } else {
                     const dirAbs = d.folder === '.' ? musicDir : join(musicDir, d.folder);
                     const dirInfo = await getDirIndex(dirAbs, dirIndexCache);
@@ -373,7 +378,10 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                         row.lrc_mtime_ms === lrc.mtimeMs && row.lrc_size === lrc.size && !!row.lyrics;
                     const noLrcExpected = !lrc && row.lyrics_src !== 'lrc';
                     const embeddedKeep = row.lyrics_src === 'embedded' && !!row.lyrics;
-                    if (!same && !noLrcExpected && !embeddedKeep) toLyrics.push(d);
+                    if (!same && !noLrcExpected && !embeddedKeep) {
+                        toLyrics.push(d);
+                        storeLog.trace('扫描决策', { relpath: d.relpath, kind: 'lyrics' });
+                    }
                 }
             }
             unchanged = disk.length - toParse.length - toBackfill.length - toLyrics.length;
@@ -413,7 +421,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                             }
                         }
                     } catch (err) {
-                        console.error(`[store] 处理失败: ${d.relpath} -> ${err.message}`);
+                        storeLog.error('扫描任务处理失败', { relpath: d.relpath, kind }, err);
                     }
                 }
             };
@@ -451,7 +459,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                 ms: Date.now() - t0
             };
         } catch (err) {
-            console.error('[store] 同步失败:', err);
+            storeLog.error('同步失败', { phase: scanProgress.phase, done: scanProgress.done, total: scanProgress.total }, err);
             return { error: err.message };
         } finally {
             setProgress('idle');
@@ -572,7 +580,7 @@ export function createSongStore({ musicDir, dbFile, coverDir, exts }) {
                 stmtSetCover.run(mime, rel);
                 return { file: cacheFile, mime, size: pic.data.length };
             } catch (err) {
-                console.warn(`[store] 封面解析失败: ${rel} -> ${err.message}`);
+                storeLog.warn('封面解析失败', { rel }, err);
                 if (cacheFile) stmtSetCover.run('', rel);
                 return null;
             }

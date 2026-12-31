@@ -16,7 +16,7 @@ export default [
         }
     },
     {
-        files: ['server.js', 'songstore.js'],
+        files: ['server.js', 'songstore.js', 'logger.js'],
         languageOptions: {
             globals: {
                 ...globals.node

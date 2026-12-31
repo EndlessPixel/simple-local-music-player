@@ -5,7 +5,12 @@ import { promises as fs } from 'fs';
 import { join, resolve, extname, dirname, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { createSongStore } from './songstore.js';
+import { createLogger, newRequestId } from './logger.js';
 import { pinyin } from 'pinyin-pro';
+
+const httpLog = createLogger('http');
+const scanLog = createLogger('scan');
+const appLog = createLogger('server');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -246,9 +251,24 @@ async function sendFile(res, filePath, rangeHeader, method, req) {
 }
 
 // ========== 日志 ==========
-function log(req, res, startTime) {
-    const { pathname } = new URL(req.url, 'http://localhost');
-    console.log(`[${new Date().toLocaleString()}] ${req.method} ${pathname || req.url} → ${res.statusCode} | ${req.socket.remoteAddress} | ${Date.now() - startTime}ms`);
+// 请求访问日志：reqId 串联、耗时、状态分级（>=500 error / >=400 warn / 封面与静态 debug / 其余 info）
+function log(req, res, startTime, reqId) {
+    const u = new URL(req.url, 'http://localhost');
+    const pathname = u.pathname;
+    const status = res.statusCode;
+    const fields = {
+        reqId,
+        method: req.method,
+        path: pathname,
+        status,
+        ms: Date.now() - startTime,
+        ip: req.socket.remoteAddress || 'unknown'
+    };
+    const isCoverOrStatic = pathname === '/api/cover' || !pathname.startsWith('/api/');
+    if (status >= 500) httpLog.error('请求失败', fields);
+    else if (status >= 400) httpLog.warn('请求异常', fields);
+    else if (isCoverOrStatic) httpLog.debug('静态/封面请求', fields);
+    else httpLog.info('请求完成', fields);
 }
 
 // ========== API 辅助 ==========
@@ -271,7 +291,10 @@ function relPathFromQuery(query) {
 // ========== 主服务器 ==========
 const server = createServer(async (req, res) => {
     const startTime = Date.now();
-    res.on('finish', () => log(req, res, startTime));
+    const reqId = newRequestId();
+    res.on('finish', () => log(req, res, startTime, reqId));
+    setCommonHeaders(res);
+    httpLog.debug('收到请求', { reqId, method: req.method, url: req.url });
     setCommonHeaders(res);
 
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
@@ -304,11 +327,14 @@ const server = createServer(async (req, res) => {
             const ip = req.socket.remoteAddress || 'unknown';
             const now = Date.now();
             const stamps = scanRateInfo(ip);
-            const reject = (seconds) => sendJSON(res, 429, {
-                status: 'rate_limited',
-                retryAfter: seconds,
-                message: `刷新过于频繁，请 ${seconds} 秒后再试`
-            });
+            const reject = (seconds) => {
+                httpLog.warn('刷新触发限流', { reqId, ip, retryAfter: seconds, path: pathname });
+                return sendJSON(res, 429, {
+                    status: 'rate_limited',
+                    retryAfter: seconds,
+                    message: `刷新过于频繁，请 ${seconds} 秒后再试`
+                });
+            };
             const sendDone = (result) => sendJSON(res, 200, {
                 status: 'done',
                 added: result.added ?? 0,
@@ -342,9 +368,13 @@ const server = createServer(async (req, res) => {
                 return sendDone(result);
             }
             library.sync().then(result => {
-                if (result?.error) console.error('[scan] 同步出错:', result.error);
-                else console.log(`[scan] 同步完成: 新增 ${result.added}，更新 ${result.updated}，删除 ${result.removed}，未变 ${result.unchanged}，回填 ${result.backfilled || 0}，歌词 ${result.lyricsUpdated || 0}，耗时 ${result.ms}ms`);
-            }).catch(err => console.error('[scan] 同步异常:', err.message));
+                if (result?.error) scanLog.error('同步出错', { trigger: 'manual' }, new Error(result.error));
+                else scanLog.info('同步完成', {
+                    trigger: 'manual', total: result.total, added: result.added, updated: result.updated,
+                    removed: result.removed, unchanged: result.unchanged,
+                    backfilled: result.backfilled || 0, lyricsUpdated: result.lyricsUpdated || 0, ms: result.ms
+                });
+            }).catch(err => scanLog.error('同步异常', { trigger: 'manual' }, err));
             return sendJSON(res, 202, { status: 'scanning', progress: library.getProgress() });
         }
 
@@ -421,7 +451,7 @@ const server = createServer(async (req, res) => {
                     responseHeaders: JSON_HEADER
                 }, res);
             } catch (err) {
-                console.error('Proxy error:', err);
+                appLog.error('GitHub 代理失败', { reqId, target }, err);
                 if (!res.headersSent) sendJSON(res, 500, { error: err.message });
             }
             return;
@@ -443,7 +473,7 @@ const server = createServer(async (req, res) => {
         return await sendFile(res, sp, req.headers.range, req.method, req);
 
     } catch (err) {
-        console.error('Unhandled error:', err);
+        appLog.error('请求处理未捕获异常', { reqId, method: req.method, url: req.url }, err);
         if (!res.headersSent) sendJSON(res, 500, { error: 'Internal Server Error' });
         else res.end();
     }
@@ -452,23 +482,27 @@ const server = createServer(async (req, res) => {
 // ========== 启动：首次同步入库后监听，之后按间隔增量同步 ==========
 library.sync().then(result => {
     if (result?.error) {
-        console.error('[scan] 启动同步失败:', result.error);
+        scanLog.error('启动同步失败', { dbFile: library.dbFile }, new Error(result.error));
     } else {
-        console.log(`[scan] 启动同步完成: 共 ${result.total} 首（新增 ${result.added}，更新 ${result.updated}，删除 ${result.removed}，未变 ${result.unchanged}，回填 ${result.backfilled || 0}），耗时 ${result.ms}ms`);
-        console.log(`[scan] 数据库: ${library.dbFile}（当前 ${library.count()} 条记录）`);
+        scanLog.info('启动同步完成', {
+            total: result.total, added: result.added, updated: result.updated,
+            removed: result.removed, unchanged: result.unchanged,
+            backfilled: result.backfilled || 0, lyricsUpdated: result.lyricsUpdated || 0, ms: result.ms
+        });
+        appLog.info('元数据库就绪', { dbFile: library.dbFile, records: library.count() });
     }
     server.listen(CONFIG.PORT, '0.0.0.0', () => {
-        console.log(`音乐服务已启动，端口 ${CONFIG.PORT}`);
-        console.log(`访问地址：http://localhost:${CONFIG.PORT}`);
+        appLog.info('音乐服务已启动', { port: CONFIG.PORT, address: `http://localhost:${CONFIG.PORT}` });
+        appLog.info('日志输出', { console: 'stdout/stderr（彩色）', file: 'data/logs/app-<日期>.log（NDJSON）', levelHint: '可用环境变量 LOG_LEVEL=debug|trace 调整详细程度' });
         // 每分钟做一次增量同步：只对新增 / mtime+size 变化的文件重新解析入库
         setInterval(() => {
-            console.log('[scan] 定时增量同步触发（1分钟）');
-            library.sync().catch(err => console.error('[scan] 定时同步失败:', err.message));
+            scanLog.debug('定时增量同步触发', { intervalMs: CONFIG.SCAN_INTERVAL_MS });
+            library.sync().catch(err => scanLog.error('定时同步失败', {}, err));
         }, CONFIG.SCAN_INTERVAL_MS);
     });
 }).catch(err => {
-    console.error('[scan] 启动同步异常:', err);
+    scanLog.error('启动同步异常', {}, err);
     server.listen(CONFIG.PORT, '0.0.0.0', () => {
-        console.log(`音乐服务已启动（跳过同步），端口 ${CONFIG.PORT}`);
+        appLog.warn('音乐服务已启动（跳过同步）', { port: CONFIG.PORT });
     });
 });
